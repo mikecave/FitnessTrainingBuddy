@@ -27,7 +27,6 @@ import {
   removeExerciseFromTemplate,
   setSessionWeekType,
   listSessionsForTemplate,
-  listTemplates,
   regroupTemplate,
   updateExercise,
   updateSession,
@@ -673,7 +672,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
   const [removing, setRemoving] = useState<Path | null>(null);
   const [adding, setAdding] = useState(false);
   const [promote, setPromote] = useState<PromotePrompt | null>(null);
-  const [otherTemplates, setOtherTemplates] = useState<Template[] | null>(null);
   const [editingDescOf, setEditingDescOf] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Path | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -921,18 +919,14 @@ export default function Session({ onExit }: { onExit: () => void }) {
     });
   }
 
-  async function handlePromote(templateId: string) {
+  /** Add the just-added exercise to this session's template. It becomes part
+   *  of the programme, so it copies forward: clear the ad-hoc flag. */
+  async function handlePromote() {
     const { path, sectionKind } = promote!;
     const member = session!.sections[path.si].groups[path.gi].members[path.mi];
-    await addExerciseToTemplate(templateId, sectionKind, memberToGroupMember(member));
-    // Promoting into THIS session's template makes the exercise part of the
-    // programme, so it must copy forward: clear the ad-hoc flag. Promoting
-    // into a different template leaves this instance session-only.
-    if (templateId === session!.templateId) {
-      persist(updateMember(session!, path, (m) => ({ ...m, addedAdHoc: undefined })));
-    }
+    await addExerciseToTemplate(session!.templateId, sectionKind, memberToGroupMember(member));
+    persist(updateMember(session!, path, (m) => ({ ...m, addedAdHoc: undefined })));
     setPromote(null);
-    setOtherTemplates(null);
   }
 
   // Recomputed each render so a starting-fatigue change can bring it up.
@@ -1429,46 +1423,20 @@ export default function Session({ onExit }: { onExit: () => void }) {
             <div className="mb-3 text-sm">
               Added <span className="font-semibold">{promote.exerciseName}</span> — keep it?
             </div>
-            {otherTemplates ? (
-              <div className="flex flex-col gap-2">
-                {otherTemplates.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => handlePromote(t.id)}
-                    className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                  >
-                    Add to {t.name}
-                  </button>
-                ))}
-                <button onClick={() => setOtherTemplates(null)} className="text-xs text-slate-400">
-                  back
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() => setPromote(null)}
-                  className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                >
-                  Just this session
-                </button>
-                <button
-                  onClick={() => handlePromote(session.templateId)}
-                  className="rounded-lg bg-sky-600 py-2 text-sm font-medium active:bg-sky-500"
-                >
-                  Add to {template?.name ?? 'this workout'}
-                </button>
-                <button
-                  onClick={async () => {
-                    const all = await listTemplates();
-                    setOtherTemplates(all.filter((t) => t.id !== session.templateId));
-                  }}
-                  className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                >
-                  Add to another template…
-                </button>
-              </div>
-            )}
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => setPromote(null)}
+                className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
+              >
+                Just this session
+              </button>
+              <button
+                onClick={() => handlePromote()}
+                className="rounded-lg bg-sky-600 py-2 text-sm font-medium active:bg-sky-500"
+              >
+                Add to {template?.name ?? 'this workout'}
+              </button>
+            </div>
           </div>
         ) : (
           <button
