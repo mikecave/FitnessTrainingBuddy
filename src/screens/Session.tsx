@@ -88,8 +88,6 @@ function samePath(a: Path | null, b: Path): boolean {
  *  structural edit, the exercise does not. */
 type RegroupPrompt = { exerciseId: string; message: string };
 
-/** A just-added ad-hoc exercise awaiting the promote decision. */
-type PromotePrompt = { path: Path; sectionKind: SectionKind; exerciseName: string };
 
 function updateMember(
   session: SessionData,
@@ -671,7 +669,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
   const [confirmingIncomplete, setConfirmingIncomplete] = useState(false);
   const [removing, setRemoving] = useState<Path | null>(null);
   const [adding, setAdding] = useState(false);
-  const [promote, setPromote] = useState<PromotePrompt | null>(null);
   const [editingDescOf, setEditingDescOf] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Path | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -804,7 +801,13 @@ export default function Session({ onExit }: { onExit: () => void }) {
   }
 
   async function handleAdd(result: AddExerciseResult) {
-    const { exercise, member } = await newAdHocMember(result);
+    const { member: adHoc } = await newAdHocMember(result);
+    // "Add to <template>" makes it part of the programme, so it copies
+    // forward: no ad-hoc flag.
+    const member = result.addToTemplate ? { ...adHoc, addedAdHoc: undefined } : adHoc;
+    if (result.addToTemplate) {
+      await addExerciseToTemplate(session!.templateId, result.sectionKind, memberToGroupMember(member));
+    }
 
     const sections = [...session!.sections];
     let si = sections.findIndex((s) => s.kind === result.sectionKind);
@@ -825,11 +828,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
 
     persist({ ...session!, sections });
     setAdding(false);
-    setPromote({
-      path: { si, gi: sections[si].groups.length - 1, mi: 0 },
-      sectionKind: result.sectionKind,
-      exerciseName: exercise.name,
-    });
   }
 
   /** Is this exercise part of the template, in the section it sits in today?
@@ -917,16 +915,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
             },
       ),
     });
-  }
-
-  /** Add the just-added exercise to this session's template. It becomes part
-   *  of the programme, so it copies forward: clear the ad-hoc flag. */
-  async function handlePromote() {
-    const { path, sectionKind } = promote!;
-    const member = session!.sections[path.si].groups[path.gi].members[path.mi];
-    await addExerciseToTemplate(session!.templateId, sectionKind, memberToGroupMember(member));
-    persist(updateMember(session!, path, (m) => ({ ...m, addedAdHoc: undefined })));
-    setPromote(null);
   }
 
   // Recomputed each render so a starting-fatigue change can bring it up.
@@ -1417,27 +1405,11 @@ export default function Session({ onExit }: { onExit: () => void }) {
 
       <div className="mt-6">
         {adding ? (
-          <AddExercise onCancel={() => setAdding(false)} onAdd={handleAdd} />
-        ) : promote ? (
-          <div className="rounded-xl bg-slate-900 p-4">
-            <div className="mb-3 text-sm">
-              Added <span className="font-semibold">{promote.exerciseName}</span> — keep it?
-            </div>
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={() => setPromote(null)}
-                className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-              >
-                Just this session
-              </button>
-              <button
-                onClick={() => handlePromote()}
-                className="rounded-lg bg-sky-600 py-2 text-sm font-medium active:bg-sky-500"
-              >
-                Add to {template?.name ?? 'this workout'}
-              </button>
-            </div>
-          </div>
+          <AddExercise
+            onCancel={() => setAdding(false)}
+            onAdd={handleAdd}
+            templateLabel={`Add to ${template?.name ?? 'this workout'}`}
+          />
         ) : (
           <button
             onClick={() => setAdding(true)}

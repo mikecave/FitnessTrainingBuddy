@@ -25,6 +25,8 @@ export interface AddExerciseResult {
   /** Reps for 'reps' sets, seconds for 'duration' sets. */
   amount: number;
   targetType: 'reps' | 'duration';
+  /** The user also chose to add it to the workout's template. */
+  addToTemplate?: boolean;
 }
 
 /** The form's uniform sets as template-ready planned sets. */
@@ -57,6 +59,7 @@ export default function AddExercise({
   fixedSectionKind,
   submitLabel = 'Add to workout',
   title = 'Add exercise',
+  templateLabel,
 }: {
   onCancel: () => void;
   onAdd: (result: AddExerciseResult) => void;
@@ -64,6 +67,9 @@ export default function AddExercise({
   fixedSectionKind?: SectionKind;
   submitLabel?: string;
   title?: string;
+  /** When set, the form ends in two buttons ("Just this session" and this
+   *  label) instead of one, so the keep-it choice takes no extra tap. */
+  templateLabel?: string;
 }) {
   const [library, setLibrary] = useState<Exercise[]>([]);
   const [sectionKind, setSectionKind] = useState<SectionKind | null>(fixedSectionKind ?? null);
@@ -85,6 +91,21 @@ export default function AddExercise({
   );
 
   const canAdd = sectionKind !== null && name.trim().length > 0;
+
+  function submit(addToTemplate: boolean) {
+    onAdd({
+      sectionKind: sectionKind!,
+      name: name.trim(),
+      existing,
+      category,
+      unilateral,
+      kg: kg === '' ? undefined : Number(kg),
+      setCount,
+      amount,
+      targetType,
+      addToTemplate,
+    });
+  }
 
   return (
     <div className="rounded-xl bg-slate-900 p-4">
@@ -195,25 +216,32 @@ export default function AddExercise({
         <span className="shrink-0 text-slate-500">kg</span>
       </div>
 
-      <button
-        disabled={!canAdd}
-        onClick={() =>
-          onAdd({
-            sectionKind: sectionKind!,
-            name: name.trim(),
-            existing,
-            category,
-            unilateral,
-            kg: kg === '' ? undefined : Number(kg),
-            setCount,
-            amount,
-            targetType,
-          })
-        }
-        className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold disabled:opacity-40 active:bg-sky-500"
-      >
-        {submitLabel}
-      </button>
+      {templateLabel ? (
+        <div className="flex flex-col gap-2">
+          <button
+            disabled={!canAdd}
+            onClick={() => submit(false)}
+            className="w-full rounded-xl bg-slate-700 py-3 text-sm font-bold disabled:opacity-40 active:bg-slate-600"
+          >
+            Just this session
+          </button>
+          <button
+            disabled={!canAdd}
+            onClick={() => submit(true)}
+            className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold disabled:opacity-40 active:bg-sky-500"
+          >
+            {templateLabel}
+          </button>
+        </div>
+      ) : (
+        <button
+          disabled={!canAdd}
+          onClick={() => submit(false)}
+          className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold disabled:opacity-40 active:bg-sky-500"
+        >
+          {submitLabel}
+        </button>
+      )}
     </div>
   );
 }
