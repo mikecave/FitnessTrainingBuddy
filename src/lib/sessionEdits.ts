@@ -5,6 +5,7 @@
 // index-based removal wrong mid-workout means deleting the wrong movement's
 // logged sets, which is unrecoverable.
 
+import { sidesForNewRow } from './sides';
 import type { GroupMember, LoggedSet, Session, SessionExercise } from '../data/types';
 import { isByFeel } from './logging';
 
@@ -148,7 +149,8 @@ export function withoutLastSet(member: SessionExercise): SessionExercise {
 export function withExtraSet(member: SessionExercise): SessionExercise {
   const last = member.sets.at(-1);
   const removed = member.removedSets ?? [];
-  const n = last?.side ? 2 : 1;
+  const sides = last?.side ? sidesForNewRow(member.sets) : [];
+  const n = last?.side ? sides.length : 1;
   if (removed.length >= n) {
     const restored = removed.slice(-n).map((s) => ({ ...s, done: false }));
     const rest = removed.slice(0, -n);
@@ -170,7 +172,8 @@ export function withExtraSet(member: SessionExercise): SessionExercise {
   if (last?.side) {
     return {
       ...member,
-      sets: [...member.sets, { ...fresh, side: 'L' }, { ...fresh, side: 'R' }],
+      // A pair keeps L and R in step; one-side-only work adds just that side.
+      sets: [...member.sets, ...sides.map((side) => ({ ...fresh, side }))],
     };
   }
   return { ...member, sets: [...member.sets, fresh] };

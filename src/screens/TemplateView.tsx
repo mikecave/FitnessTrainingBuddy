@@ -26,6 +26,7 @@ import {
   setTemplateGroup,
   splitMemberFromGroup,
   updateExercise,
+  setExerciseSides,
   updateMemberInTemplate,
 } from '../data/repo';
 import type { Exercise, Section, Template } from '../data/types';
@@ -170,9 +171,13 @@ export default function TemplateView({
     const exercise = exercises.get(result.member.exerciseId);
     if (exercise && result.name !== exercise.name) {
       await updateExercise(exercise.id, { name: result.name });
-      const fresh = await exerciseMap();
-      setExercises(fresh);
     }
+    // Single-side and the side choice are library-level: they apply to every
+    // workout with this exercise (other templates' rows are split or folded too).
+    if (exercise && (result.unilateral !== exercise.unilateral || result.sideMode !== exercise.sideMode)) {
+      await setExerciseSides(exercise.id, { unilateral: result.unilateral, sideMode: result.sideMode });
+    }
+    if (exercise) setExercises(await exerciseMap());
     await updateMemberInTemplate(id, path.si, path.gi, path.mi, result.member);
     reload();
   }

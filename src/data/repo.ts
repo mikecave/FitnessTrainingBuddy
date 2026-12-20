@@ -11,6 +11,7 @@ import { db } from './db';
 import { seedExercises, seedTemplates } from './seed';
 import { regroupInTemplate } from '../lib/templateEdits';
 import { isByFeel } from '../lib/logging';
+import { applySideMode, collapseSides, splitIntoSides } from '../lib/sides';
 import {
   CURRENT_USER,
   type BackupFile,
@@ -24,6 +25,7 @@ import {
   type LoggedSet,
   type PlannedSet,
   type Section,
+  type Side,
   type Load,
   type SectionKind,
   type WeekType,
@@ -43,6 +45,7 @@ export async function ensureSeeded(): Promise<void> {
       await db.templates.bulkPut(seedTemplates);
     });
   }
+  await applySingleSideDefaults();
   // Ask the browser not to evict our data under storage pressure.
   if (navigator.storage?.persist) {
     try {
@@ -228,6 +231,101 @@ export async function regroupTemplate(
     throw new Error(`Template not found: ${templateId}`);
   }
   await db.templates.put({ ...regroupInTemplate(template, kind, members), updatedAt: Date.now() });
+}
+
+/** Movements usually done one arm at a time with a dumbbell, so they are
+ *  logged per side. Names are matched loosely (case and spacing). */
+export const SINGLE_SIDE_DEFAULTS = ['wrist extensions', 'wrist curls', 'hammer curls'];
+/** Only exercises last edited before this are switched, so the change runs
+ *  once: an exercise the user has edited since (say, switched back to two
+ *  hands) is left alone, on every device. */
+export const SINGLE_SIDE_DEFAULTS_BEFORE = Date.UTC(2026, 11, 20, 16, 0); // shipped then
+
+const looseName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** One-time library update: make the SINGLE_SIDE_DEFAULTS exercises single-side,
+ *  splitting their template rows into L/R pairs. Idempotent. */
+export async function applySingleSideDefaults(): Promise<void> {
+  const exercises = await db.exercises.toArray();
+  for (const exercise of exercises) {
+    if (
+      !exercise.unilateral &&
+      exercise.updatedAt < SINGLE_SIDE_DEFAULTS_BEFORE &&
+      SINGLE_SIDE_DEFAULTS.includes(looseName(exercise.name))
+    ) {
+      await setExerciseSides(exercise.id, { unilateral: true });
+    }
+  }
+}
+
+/** Switch an exercise between single-side and two-sided work, and pick which
+ *  side(s) single-side work trains.
+ *
+ *  Turning single-side on splits the exercise's rows in every template into
+ *  L/R pairs (same load and reps on each side; adjust after). Turning it off
+ *  folds them back to one row. Finished workouts are never touched: they keep
+ *  reading as they were logged (see unilateralSince). */
+export async function setExerciseSides(
+  id: string,
+  { unilateral, sideMode }: { unilateral: boolean; sideMode?: Side },
+): Promise<void> {
+  await db.transaction('rw', db.exercises, db.templates, db.sessions, async () => {
+    const exercise = await db.exercises.get(id);
+    if (!exercise) {
+      throw new Error(`Exercise not found: ${id}`);
+    }
+    const now = Date.now();
+    const changed = exercise.unilateral !== unilateral;
+    const { sideMode: _old, unilateralSince: _since, ...rest } = exercise;
+    let since = exercise.unilateralSince;
+    if (changed && unilateral) {
+      const logged = (await db.sessions.toArray()).some((s) =>
+        s.sections.some((sec) => sec.groups.some((g) => g.members.some((m) => m.exerciseId === id))),
+      );
+      since = logged ? now : undefined;
+    }
+    if (!unilateral) since = undefined;
+    await db.exercises.put({
+      ...rest,
+      unilateral,
+      ...(unilateral && sideMode ? { sideMode } : {}),
+      ...(since !== undefined ? { unilateralSince: since } : {}),
+      updatedAt: now,
+    });
+    if (!changed) return;
+
+    const convert = unilateral ? splitIntoSides<PlannedSet> : collapseSides<PlannedSet>;
+    const templates = await db.templates.toArray();
+    for (const template of templates) {
+      let touched = false;
+      const sections = template.sections.map((section) => ({
+        ...section,
+        groups: section.groups.map((group) => ({
+          ...group,
+          members: group.members.map((member) => {
+            if (member.exerciseId !== id) return member;
+            touched = true;
+            return { ...member, sets: convert(member.sets) };
+          }),
+        })),
+      }));
+      if (touched) await db.templates.put({ ...template, sections, updatedAt: now });
+    }
+  });
+}
+
+/** Drop the other side's rows from exercises set to train one side only. */
+function withSideModes(sections: SessionSection[], exercises: Map<string, Exercise>): SessionSection[] {
+  return sections.map((section) => ({
+    ...section,
+    groups: section.groups.map((group) => ({
+      ...group,
+      members: group.members.map((member) => {
+        const mode = exercises.get(member.exerciseId)?.sideMode;
+        return mode ? { ...member, sets: applySideMode(member.sets, mode) } : member;
+      }),
+    })),
+  }));
 }
 
 /** Update library-level exercise fields. A rename applies everywhere the exercise appears (templates, history views) since they all render by exerciseId. */
@@ -676,7 +774,10 @@ export async function startSession(templateId: string, weekType?: WeekType): Pro
   // Structure and targets from the template; your numbers from last time.
   const fromTemplate = await buildSectionsFromTemplate(template);
   const { prior, ...numbers } = numbersSourceFor(week, doneSessions);
-  const sections = prior ? overlayPriorNumbers(fromTemplate, prior, numbers) : fromTemplate;
+  const sections = withSideModes(
+    prior ? overlayPriorNumbers(fromTemplate, prior, numbers) : fromTemplate,
+    await exerciseMap(),
+  );
 
   const session: Session = {
     id: ulid(),
@@ -719,7 +820,10 @@ export async function setSessionWeekType(
   );
   const fromTemplate = await buildSectionsFromTemplate(template);
   const { prior, ...numbers } = numbersSourceFor(weekType, doneSessions);
-  const derived = prior ? overlayPriorNumbers(fromTemplate, prior, numbers) : fromTemplate;
+  const derived = withSideModes(
+    prior ? overlayPriorNumbers(fromTemplate, prior, numbers) : fromTemplate,
+    await exerciseMap(),
+  );
 
   // Index the freshly derived sets so they can be matched against the live
   // session, which may have been reordered or added to since it started.

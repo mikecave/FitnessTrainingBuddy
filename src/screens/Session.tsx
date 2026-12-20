@@ -60,6 +60,7 @@ import {
   type SessionPath,
 } from '../lib/sessionEdits';
 import { Stepper } from '../components/Stepper';
+import { applySideMode } from '../lib/sides';
 import AddExercise, { buildPlannedSets, type AddExerciseResult } from '../components/AddExercise';
 import { NumberField } from '../components/NumberField';
 import { RotationLockButton } from '../components/RotationLockButton';
@@ -796,7 +797,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
       exerciseId: exercise.id,
       intensity: exercise.defaultIntensity,
       restAfterSec: DEFAULT_REST_SEC,
-      sets: buildPlannedSets({ ...result, existing: exercise }).map((planned) => ({
+      sets: applySideMode(buildPlannedSets({ ...result, existing: exercise }), exercise.sideMode).map((planned) => ({
         ...planned,
         done: false,
       })),
