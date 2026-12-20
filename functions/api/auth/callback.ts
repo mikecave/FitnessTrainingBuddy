@@ -8,7 +8,8 @@ import {
   cookie,
   createSessionCookie,
   finishLogin,
-  isAllowed,
+  isAllowedNow,
+  type AllowDb,
   type AuthEnv,
 } from '../../../src/server/auth';
 
@@ -18,12 +19,12 @@ function redirect(location: string, cookies: string[]): Response {
   return new Response(null, { status: 302, headers });
 }
 
-export async function onRequestGet({ request, env }: { request: Request; env: AuthEnv }) {
+export async function onRequestGet({ request, env }: { request: Request; env: AuthEnv & { DB?: AllowDb } }) {
   if (!authEnabled(env)) return new Response('Sign-in is not set up.', { status: 404 });
   const clearOauth = cookie(request, OAUTH_COOKIE, '', { maxAge: 0, path: '/api/auth' });
   try {
     const user = await finishLogin(request, env);
-    if (!isAllowed(user.email, env)) {
+    if (!(await isAllowedNow(user.email, env))) {
       return redirect(`/?auth=not-approved&email=${encodeURIComponent(user.email)}`, [clearOauth]);
     }
     return redirect('/', [clearOauth, await createSessionCookie(request, user, env)]);

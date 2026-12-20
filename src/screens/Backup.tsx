@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import Dexie from 'dexie';
 import { cachedUser, localDbName, setCachedUser } from '../data/auth';
+import People from '../components/People';
 import { exportAllData, importData } from '../data/repo';
 import {
   getLastSyncAt,
@@ -185,6 +186,8 @@ export default function Backup({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       )}
+
+      {cachedUser()?.owner && <People />}
 
       {/* Cloud sync — the canonical copy */}
       <div className="mb-4 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">

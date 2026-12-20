@@ -48,7 +48,7 @@ Then **redeploy**, because secrets only apply to new deployments. Sign-in switch
 6. Once every one of the owner's devices has signed in, **delete the `SYNC_TOKEN` secret** and redeploy. Until then, the sync key still works and counts as the owner, so no device is cut off mid-switch.
 
 ## Adding or removing a person
-Edit `ALLOWED_EMAILS` and redeploy. A removed person's next sync is refused, and they see "Not yet approved". If the consent screen is still in Testing, also add a new person as a test user.
+The owner does it in the app: **Backup & Sync → People → Add** (or **Remove**). It takes effect immediately, with no redeploy. The list is stored in the database (kind `admin:allowlist`), which sync and the export never read. `ALLOWED_EMAILS` still works as a fixed list alongside it. A removed person's next sync is refused, and they see "Not yet approved". If the consent screen is still in Testing, also add a new person as a test user.
 
 ## Turning it off
 Delete `GOOGLE_CLIENT_ID` (or `GOOGLE_CLIENT_SECRET` or `SESSION_SECRET`) and redeploy. The app goes back to sync-key mode, and nobody's data is touched.

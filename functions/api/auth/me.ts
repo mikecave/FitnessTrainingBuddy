@@ -10,6 +10,7 @@ import {
   createSessionCookie,
   getSession,
   isOwner,
+  type AllowDb,
   type AuthEnv,
 } from '../../../src/server/auth';
 
@@ -19,7 +20,7 @@ function json(body: unknown, status: number, setCookie?: string): Response {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-export async function onRequestGet({ request, env }: { request: Request; env: AuthEnv }) {
+export async function onRequestGet({ request, env }: { request: Request; env: AuthEnv & { DB?: AllowDb } }) {
   if (!authEnabled(env)) {
     // Names only, never values: says which settings the deploy didn't receive.
     const missing = (['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET'] as const).filter((k) => !env[k]);

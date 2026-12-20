@@ -61,6 +61,61 @@ export function isAllowed(email: string, env: AuthEnv): boolean {
     .includes(norm(email));
 }
 
+// ---- the in-app allowlist (the owner manages it on the Backup & Sync screen) ----
+//
+// Stored in the same generic records table under its own kind, which sync and
+// export never read, so it needs no migration. ALLOWED_EMAILS (env) still
+// works alongside it; the app list adds to it.
+
+export interface AllowDb {
+  prepare(query: string): {
+    bind(...values: unknown[]): {
+      all<T = unknown>(): Promise<{ results: T[] }>;
+      run(): Promise<unknown>;
+    };
+  };
+}
+
+export const ALLOWLIST_KIND = 'admin:allowlist';
+const ALLOWLIST_ID = 'emails';
+
+export function envAllowlist(env: AuthEnv): string[] {
+  return (env.ALLOWED_EMAILS ?? '').split(',').map(norm).filter(Boolean);
+}
+
+export async function readAppAllowlist(db: AllowDb | undefined): Promise<string[]> {
+  if (!db) return [];
+  try {
+    const { results } = await db
+      .prepare('SELECT json FROM records WHERE kind = ? AND id = ?')
+      .bind(ALLOWLIST_KIND, ALLOWLIST_ID)
+      .all<{ json: string }>();
+    const emails = results[0] ? (JSON.parse(results[0].json) as { emails?: unknown }).emails : [];
+    return Array.isArray(emails) ? emails.filter((e): e is string => typeof e === 'string').map(norm) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function writeAppAllowlist(db: AllowDb, emails: string[]): Promise<void> {
+  const unique = [...new Set(emails.map(norm).filter(Boolean))].sort();
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO records (kind, id, updated_at, json) VALUES (?, ?, ?, ?)
+       ON CONFLICT (kind, id) DO UPDATE SET updated_at = excluded.updated_at, json = excluded.json`,
+    )
+    .bind(ALLOWLIST_KIND, ALLOWLIST_ID, now, JSON.stringify({ id: ALLOWLIST_ID, updatedAt: now, emails: unique }))
+    .run();
+}
+
+/** Allowed by the owner rule, ALLOWED_EMAILS, or the in-app list. */
+export async function isAllowedNow(email: string, env: AuthEnv & { DB?: AllowDb }): Promise<boolean> {
+  if (isAllowed(email, env)) return true;
+  if (!email) return false;
+  return (await readAppAllowlist(env.DB)).includes(norm(email));
+}
+
 /** Prefix for this user's record kinds: '' for the owner (their existing rows). */
 export function tenantPrefix(user: SessionUser, env: AuthEnv): string {
   return isOwner(user.email, env) ? '' : `u:${user.sub}:`;
@@ -172,13 +227,13 @@ export type SessionCheck =
 
 /** The signed-in user, re-checked against the allowlist on every request so
  *  removing an email revokes access at once. */
-export async function getSession(request: Request, env: AuthEnv): Promise<SessionCheck> {
+export async function getSession(request: Request, env: AuthEnv & { DB?: AllowDb }): Promise<SessionCheck> {
   if (!authEnabled(env)) return { status: 'none' };
   const raw = readCookie(request, SESSION_COOKIE);
   if (!raw) return { status: 'none' };
   const payload = await verify<SessionUser & { exp: number }>(raw, env.SESSION_SECRET!);
   if (!payload || !payload.sub || !payload.email) return { status: 'none' };
-  if (!isAllowed(payload.email, env)) return { status: 'not-approved', email: payload.email };
+  if (!(await isAllowedNow(payload.email, env))) return { status: 'not-approved', email: payload.email };
   return { status: 'ok', user: { sub: payload.sub, email: payload.email, name: payload.name }, exp: payload.exp };
 }
 

@@ -18,6 +18,7 @@ import { onRequestPost as syncPost } from '../../functions/api/sync';
 import { onRequestGet as exportGet } from '../../functions/api/export';
 import { onRequestGet as meGet } from '../../functions/api/auth/me';
 import { onRequestGet as callbackGet } from '../../functions/api/auth/callback';
+import { onRequestGet as allowGet, onRequestPost as allowPost } from '../../functions/api/admin/allowlist';
 
 const CLIENT_ID = 'client-123.apps.googleusercontent.com';
 const ENV: AuthEnv = {
@@ -46,6 +47,7 @@ function fakeD1() {
       async all<T>() {
         let list = [...rows.values()];
         if (/WHERE kind IN/.test(query)) list = list.filter((r) => (args as string[]).includes(r.kind));
+        if (/WHERE kind = \? AND id = \?/.test(query)) list = list.filter((r) => r.kind === args[0] && r.id === args[1]);
         return { results: list.map((r) => ({ kind: r.kind, json: r.json })) as T[] };
       },
     };
@@ -259,5 +261,50 @@ describe('/api/auth/me', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ enabled: true, owner: true, user: { sub: 'sub-owner' } });
     expect((await meGet({ request: new Request(`${ORIGIN}/api/auth/me`), env: ENV })).status).toBe(401);
+  });
+});
+
+describe('/api/admin/allowlist (in-app People list)', () => {
+  const ENV2 = { ...ENV, ALLOWED_EMAILS: '' };
+  const NEW = { sub: 'sub-new', email: 'new@example.com' };
+  const post = (body: unknown, cookie: string) =>
+    new Request(`${ORIGIN}/api/admin/allowlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body),
+    });
+
+  it('only the owner can read or change it', async () => {
+    const DB = fakeD1();
+    const env = { ...ENV, DB };
+    expect((await allowGet({ request: new Request(`${ORIGIN}/api/admin/allowlist`), env })).status).toBe(401);
+    const friend = await sessionCookieFor(FRIEND);
+    expect((await allowPost({ request: post({ add: 'x@y.com' }, friend), env })).status).toBe(403);
+  });
+
+  it('adding lets that email sign in and sync its own data; removing revokes it', async () => {
+    const DB = fakeD1();
+    const env = { ...ENV2, DB, SYNC_TOKEN: 'k' };
+    const owner = await sessionCookieFor(OWNER);
+    const newbie = await sessionCookieFor(NEW);
+
+    expect((await syncPost({ request: syncReq({ data: {} }, { Cookie: newbie }), env })).status).toBe(403);
+
+    const added = await allowPost({ request: post({ add: ' New@Example.com ' }, owner), env });
+    expect(await added.json()).toMatchObject({ emails: ['new@example.com'], owner: 'owner@example.com' });
+    expect((await allowPost({ request: post({ add: 'not-an-email' }, owner), env })).status).toBe(400);
+
+    const ok = await syncPost({ request: syncReq({ data: { sessions: [rec('n1')] } }, { Cookie: newbie }), env });
+    expect(ok.status).toBe(200);
+    expect([...DB.rows.values()].some((r) => r.kind === 'u:sub-new:sessions')).toBe(true);
+
+    // The list itself never leaks into anyone's sync or the export.
+    const ownerView = (await (await syncPost({ request: syncReq({ data: {} }, { Cookie: owner }), env })).json()) as {
+      data: Record<string, unknown[]>;
+    };
+    expect(Object.values(ownerView.data).flat()).toEqual([]);
+
+    await allowPost({ request: post({ remove: 'new@example.com' }, owner), env });
+    expect((await syncPost({ request: syncReq({ data: {} }, { Cookie: newbie }), env })).status).toBe(403);
   });
 });
