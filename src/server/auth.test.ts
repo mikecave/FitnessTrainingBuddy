@@ -99,7 +99,8 @@ describe('signed values', () => {
     const [body, mac] = token.split('.');
     const forged = b64url(new TextEncoder().encode(JSON.stringify({ a: 2, exp })));
     expect(await verify(`${forged}.${mac}`, 's1')).toBeNull();
-    expect(await verify(`${body}.x${mac.slice(1)}`, 's1')).toBeNull();
+    const flipped = (mac[0] === 'A' ? 'B' : 'A') + mac.slice(1);
+    expect(await verify(`${body}.${flipped}`, 's1')).toBeNull();
     expect(await verify(token, 's1', exp + 1)).toBeNull();
   });
 
