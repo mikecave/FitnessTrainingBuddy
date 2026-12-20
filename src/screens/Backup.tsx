@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import Dexie from 'dexie';
+import { cachedUser, localDbName, setCachedUser } from '../data/auth';
 import { exportAllData, importData } from '../data/repo';
 import {
   getLastSyncAt,
@@ -8,6 +10,30 @@ import {
   type SyncResult,
 } from '../data/sync';
 import type { ImportSummary, TableImportCounts } from '../data/types';
+
+/** Sign out of Google on this device. Syncs first so nothing is lost; a
+ *  non-owner's local database is then deleted (shared-device safety — it is
+ *  all on the server). The owner's original database stays. */
+async function signOut(): Promise<void> {
+  const user = cachedUser();
+  let synced = true;
+  try {
+    await syncNow();
+  } catch {
+    synced = false;
+  }
+  if (!synced && !window.confirm('Could not sync. Sign out anyway? Changes made on this device since the last sync would be lost.')) {
+    return;
+  }
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // Offline: the local sign-out below still hides the data on this device.
+  }
+  setCachedUser(null);
+  if (user && !user.owner) await Dexie.delete(localDbName(user));
+  window.location.replace('/');
+}
 
 function backupFilename(): string {
   const d = new Date();
@@ -144,6 +170,21 @@ export default function Backup({ onBack }: { onBack: () => void }) {
         Cloud sync keeps every device on one dataset. The file export below is the offline
         fallback.
       </p>
+
+      {cachedUser() && (
+        <div className="mb-4 flex items-center gap-3 rounded-2xl border border-slate-700 p-4 text-sm">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs uppercase tracking-wide text-slate-500">Signed in</div>
+            <div className="truncate">{cachedUser()!.email}</div>
+          </div>
+          <button
+            onClick={() => void signOut()}
+            className="shrink-0 rounded-lg bg-slate-800 px-3 py-2 font-medium active:bg-slate-700"
+          >
+            Sign out
+          </button>
+        </div>
+      )}
 
       {/* Cloud sync — the canonical copy */}
       <div className="mb-4 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">

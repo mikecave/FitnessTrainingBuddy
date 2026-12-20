@@ -10,6 +10,7 @@
 // backup import already uses, so a sync is just an import from the server plus
 // an export to it.
 
+import { cachedUser } from './auth';
 import { exportAllData, importData } from './repo';
 import type { BackupFile, ImportSummary } from './types';
 
@@ -48,7 +49,8 @@ export function getLastSyncAt(): number | null {
 /** True once a key has been set on THIS device — sync is per-device because the
  *  key lives in localStorage, which is per-origin. */
 export function isSyncConfigured(): boolean {
-  return getSyncToken() !== '';
+  // Signed in with Google (session cookie) counts too.
+  return getSyncToken() !== '' || cachedUser() !== null;
 }
 
 export interface SyncResult {
@@ -61,7 +63,7 @@ export interface SyncResult {
 
 export async function syncNow(): Promise<SyncResult> {
   const token = getSyncToken();
-  if (!token) throw new Error('No sync key set yet.');
+  if (!token && !cachedUser()) throw new Error('No sync key set yet.');
 
   const local = await exportAllData();
 
@@ -69,14 +71,22 @@ export async function syncNow(): Promise<SyncResult> {
   try {
     res = await fetch(SYNC_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      // Sends the Google sign-in session cookie when signed in (same origin only).
+      credentials: 'same-origin',
       body: JSON.stringify({ data: local.data }),
     });
   } catch {
     throw new Error('Could not reach the sync server — offline?');
   }
 
-  if (res.status === 401) throw new Error('Sync key rejected — check the key.');
+  if (res.status === 401) {
+    throw new Error(token ? 'Sync key rejected — check the key.' : 'Signed out — sign in again to sync.');
+  }
+  if (res.status === 403) throw new Error('This account is not approved for FitBuddy.');
   if (!res.ok) throw new Error(`Sync failed (HTTP ${res.status}).`);
 
   const payload = (await res.json()) as { ok: boolean; pushed: number; data: BackupFile['data'] };

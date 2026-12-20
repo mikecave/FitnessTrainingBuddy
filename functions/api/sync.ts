@@ -13,6 +13,14 @@
 //
 // The table is deliberately generic (kind, id, updated_at, json): the client
 // owns the record shapes, so adding a client-side table needs no migration here.
+//
+// Who may sync: with Google sign-in on (src/server/auth.ts), a signed-in,
+// allowlisted user syncs only their own rows. The sync key still works and
+// means the owner, so a device keeps syncing until it signs in; delete the
+// SYNC_TOKEN secret once every device has. With sign-in off, the sync key is
+// the only way in, as before.
+
+import { authEnabled, getSession, tenantPrefix, type AuthEnv } from '../../src/server/auth';
 
 interface D1Result<T = unknown> {
   results: T[];
@@ -27,9 +35,9 @@ interface D1Database {
   batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
 }
 
-interface Env {
+interface Env extends AuthEnv {
   DB: D1Database;
-  SYNC_TOKEN: string;
+  SYNC_TOKEN?: string;
   /** Comma-separated origins allowed to call this, e.g. your Pages URL.
    *  Set in wrangler.toml [vars]; instance config, so not in this repo. */
   ALLOWED_ORIGINS?: string;
@@ -69,6 +77,7 @@ function corsHeaders(origin: string | null, env: Env): Record<string, string> {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -82,7 +91,7 @@ function json(body: unknown, status: number, origin: string | null, env: Env): R
 }
 
 /** Length-independent comparison, so a wrong token leaks nothing by timing. */
-function tokenMatches(given: string, expected: string): boolean {
+function tokenMatches(given: string, expected: string | undefined): boolean {
   if (!expected) return false;
   let diff = given.length ^ expected.length;
   for (let i = 0; i < Math.max(given.length, expected.length); i++) {
@@ -98,9 +107,22 @@ export function onRequestOptions({ request, env }: Ctx): Response {
 export async function onRequestPost({ request, env }: Ctx): Promise<Response> {
   const origin = request.headers.get('Origin');
 
+  // Whose rows: '' is the owner's (the plain kinds), 'u:<sub>:' anyone else's.
+  let prefix: string;
   const auth = request.headers.get('Authorization') ?? '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  if (!tokenMatches(token, env.SYNC_TOKEN)) {
+  if (token && tokenMatches(token, env.SYNC_TOKEN)) {
+    prefix = '';
+  } else if (authEnabled(env)) {
+    const check = await getSession(request, env);
+    if (check.status === 'not-approved') {
+      return json({ ok: false, error: 'This account is not approved.' }, 403, origin, env);
+    }
+    if (check.status !== 'ok') {
+      return json({ ok: false, error: 'Signed out — sign in again.' }, 401, origin, env);
+    }
+    prefix = tenantPrefix(check.user, env);
+  } else {
     return json({ ok: false, error: 'Unauthorized — check the sync key.' }, 401, origin, env);
   }
 
@@ -125,17 +147,16 @@ export async function onRequestPost({ request, env }: Ctx): Promise<Response> {
           `INSERT INTO records (kind, id, updated_at, json) VALUES (?, ?, ?, ?)
            ON CONFLICT (kind, id) DO UPDATE SET updated_at = excluded.updated_at, json = excluded.json
            WHERE excluded.updated_at > records.updated_at`,
-        ).bind(kind, rec.id, rec.updatedAt, JSON.stringify(rec)),
+        ).bind(prefix + kind, rec.id, rec.updatedAt, JSON.stringify(rec)),
       );
     }
   }
   if (statements.length > 0) await env.DB.batch(statements);
 
-  // Hand back the merged truth.
-  const rows = await env.DB.prepare('SELECT kind, json FROM records').all<{
-    kind: Kind;
-    json: string;
-  }>();
+  // Hand back the merged truth — this user's rows only.
+  const rows = await env.DB.prepare('SELECT kind, json FROM records WHERE kind IN (?, ?, ?, ?)')
+    .bind(...KINDS.map((k) => prefix + k))
+    .all<{ kind: string; json: string }>();
   const data: Record<Kind, unknown[]> = {
     exercises: [],
     templates: [],
@@ -143,9 +164,10 @@ export async function onRequestPost({ request, env }: Ctx): Promise<Response> {
     feedback: [],
   };
   for (const row of rows.results) {
-    if (!KINDS.includes(row.kind)) continue;
+    const kind = row.kind.slice(prefix.length) as Kind;
+    if (!row.kind.startsWith(prefix) || !KINDS.includes(kind)) continue;
     try {
-      data[row.kind].push(JSON.parse(row.json));
+      data[kind].push(JSON.parse(row.json));
     } catch {
       // A corrupt row must not sink the whole sync.
     }

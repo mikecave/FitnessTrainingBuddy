@@ -25,6 +25,10 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Never answer /api/* from the service worker: sign-in redirects
+      // (/api/auth/login, /callback) must reach the server, and API responses
+      // are per user so must never be cached.
+      workbox: { navigateFallbackDenylist: [/^\/api\//] },
       manifest: {
         name: 'Fitness Training Buddy',
         short_name: 'FitBuddy',

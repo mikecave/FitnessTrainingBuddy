@@ -13,8 +13,12 @@
 import type { Exercise, Session, Template } from '../../src/data/types';
 import { buildLogFiles } from '../../src/lib/exportLog';
 
+interface D1Statement {
+  bind(...values: unknown[]): D1Statement;
+  all<T = unknown>(): Promise<{ results: T[] }>;
+}
 interface D1Database {
-  prepare(query: string): { all<T = unknown>(): Promise<{ results: T[] }> };
+  prepare(query: string): D1Statement;
 }
 
 interface Env {
@@ -68,10 +72,14 @@ export async function onRequestGet({ request, env }: { request: Request; env: En
     return json({ ok: false, error: 'Unauthorized.' }, 401);
   }
 
-  const rows = await env.DB.prepare('SELECT kind, json FROM records').all<{
-    kind: string;
-    json: string;
-  }>();
+  // The owner's rows only (the plain kinds). Other signed-in users' rows are
+  // stored as "u:<id>:<kind>" (src/server/auth.ts) and never leave here.
+  const rows = await env.DB.prepare('SELECT kind, json FROM records WHERE kind IN (?, ?, ?, ?)')
+    .bind(...KINDS)
+    .all<{
+      kind: string;
+      json: string;
+    }>();
 
   if (new URL(request.url).searchParams.get('format') === 'backup') {
     return json(backupFile(rows.results), 200);
