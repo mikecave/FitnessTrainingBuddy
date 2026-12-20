@@ -20,7 +20,11 @@ function json(body: unknown, status: number, setCookie?: string): Response {
 }
 
 export async function onRequestGet({ request, env }: { request: Request; env: AuthEnv }) {
-  if (!authEnabled(env)) return json({ enabled: false }, 200);
+  if (!authEnabled(env)) {
+    // Names only, never values: says which settings the deploy didn't receive.
+    const missing = (['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET'] as const).filter((k) => !env[k]);
+    return json({ enabled: false, missing }, 200);
+  }
   const contact = env.OWNER_EMAIL ?? '';
   const check = await getSession(request, env);
   if (check.status === 'not-approved') {

@@ -246,7 +246,10 @@ describe('/api/export', () => {
 describe('/api/auth/me', () => {
   it('says sign-in is off when the Google secrets are missing', async () => {
     const res = await meGet({ request: new Request(`${ORIGIN}/api/auth/me`), env: {} });
-    expect(await res.json()).toEqual({ enabled: false });
+    expect(await res.json()).toEqual({
+      enabled: false,
+      missing: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET'],
+    });
   });
 
   it('reports the signed-in user and whether they own the instance', async () => {
