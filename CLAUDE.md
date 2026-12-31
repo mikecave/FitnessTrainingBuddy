@@ -24,6 +24,7 @@ This repo is **public and holds code only**. An instance's config, data and pers
 - The template owns structure and targets; the last workout owns loads (see TECH_PLAN).
 - All storage access goes through `src/data/repo.ts`. Every record carries userId/ULID/updatedAt.
 - Commit style: imperative subject; the body explains the why.
+- **Push before you deploy.** Push every commit to GitHub as soon as it is made. Deploy only code that is on GitHub `main`. Before a deploy, run `git fetch origin main` and stop if local and `origin/main` differ in either direction: a deploy from a copy that lacks the other's commits removes live features.
 
 ## Environment
 
