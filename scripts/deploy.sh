@@ -8,6 +8,10 @@
 set -e
 cd "$(dirname "$0")/.."
 
+# Only what is on GitHub main may go live: a deploy from a copy missing
+# another session's commits (or a stale private config) removes live features.
+sh scripts/sync-check.sh deploy
+
 if [ -f private/wrangler.toml ]; then
   cp private/wrangler.toml wrangler.toml
 elif [ ! -f wrangler.toml ]; then

@@ -24,6 +24,7 @@ This repo is **public and holds code only**. An instance's config, data and pers
 - The template owns structure and targets; the last workout owns loads (see TECH_PLAN).
 - All storage access goes through `src/data/repo.ts`. Every record carries userId/ULID/updatedAt.
 - Commit style: imperative subject; the body explains the why.
+- **One line of history: GitHub `main`.** Work on `main` in this folder. A session on another branch (cloud sessions start on `claude/*`) merges it into `main`, pushes, and deletes the branch before finishing. `scripts/sync-check.sh` runs at session start (pulls both repos when safe), at session end (blocks while work is uncommitted, unpushed or off `main`) and in `deploy.sh` (refuses unless both repos match GitHub `main`).
 - **Push before you deploy.** Push every commit to GitHub as soon as it is made. Deploy only code that is on GitHub `main`. Before a deploy, run `git fetch origin main` and stop if local and `origin/main` differ in either direction: a deploy from a copy that lacks the other's commits removes live features.
 
 ## Environment

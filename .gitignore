@@ -13,3 +13,8 @@ data-backup/
 .wrangler/
 .dev.vars
 tsconfig.tsbuildinfo
+
+# Local settings for other AI coding tools (Codex, AgentsRoom).
+.agents/
+.codex/
+AGENTS.md
