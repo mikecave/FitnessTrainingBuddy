@@ -11,3 +11,5 @@ private/
 wrangler.toml
 data-backup/
 .wrangler/
+.dev.vars
+tsconfig.tsbuildinfo

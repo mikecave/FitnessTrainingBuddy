@@ -9,6 +9,8 @@ import {
 import type { Session, Template, TemplateGroup } from '../data/types';
 import { GROUPS, daysAgo, dueGroup, groupOf, lastDoneByTemplate } from '../lib/templateGroups';
 import { getLastSyncAt, getLastSyncError, isSyncConfigured } from '../data/sync';
+import { cachedUser } from '../data/auth';
+import { signOut } from '../data/signOut';
 import { RotationLockButton } from '../components/RotationLockButton';
 import { NumberField } from '../components/NumberField';
 
@@ -231,6 +233,18 @@ export default function Home({
           </button>
         </div>
       </header>
+
+      {cachedUser() && (
+        <div className="-mt-2 mb-3 flex items-center gap-2 text-xs text-slate-500">
+          <span className="min-w-0 flex-1 truncate">Signed in as {cachedUser()!.email}</span>
+          <button
+            onClick={() => void signOut()}
+            className="shrink-0 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-slate-300 active:bg-slate-700"
+          >
+            Sign out
+          </button>
+        </div>
+      )}
 
       {!syncing ? (
         <button

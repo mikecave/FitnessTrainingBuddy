@@ -52,6 +52,7 @@ If the user says nothing, assume something sensible — never block logging on a
 
 ### Data-model notes
 - **Single-side work is one row per side.** `PlannedSet`/`LoggedSet` carry an optional `side: 'L' | 'R'`, and adding a unilateral exercise generates *two* rows per set, alternating L, R, L, R. Three sets is therefore six rows. This exists because rehab sides genuinely diverge — the weaker side often takes fewer reps at a lighter load — and averaging them into one row loses the asymmetry that matters. `side` is optional so pre-existing unilateral sets (where one row meant "reps per side") keep rendering as before; the template editor offers "⇄ split into L/R" to convert them. Sets are added and removed in pairs so the two sides never drift out of step.
+- **Single-side is switchable, and can train one side for a while.** The template editor's *Single-side* checkbox switches an exercise either way (splitting or folding its rows in every template), and *Both / Left only / Right only* sets `Exercise.sideMode`. A one-side exercise keeps its L/R pairs in the template, but new workouts get only that side's rows (and "add set" adds one row), so a months-long one-arm rehab needs no deleting each session. `Exercise.unilateralSince` records when an exercise became single-side, so workouts logged before that keep reading as two-handed in history and the markdown export.
  (from real seed workouts)
 
 - **Load types**: absolute kg · bodyweight · BW + added kg · band · light "as-needed" weights.

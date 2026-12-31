@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { ensureSeeded } from './data/repo';
+import {
+  authWasEnabled,
+  cachedUser,
+  fetchAuthState,
+  gateFor,
+  localDbName,
+  setAuthWasEnabled,
+  setCachedUser,
+  type Gate,
+} from './data/auth';
+import SignIn from './screens/SignIn';
 import { maybeSync, syncChangedData } from './data/sync';
 import { shouldReloadForUpdate } from './lib/appUpdate';
 import { applyRotationLock } from './lib/rotationLock';
@@ -36,6 +47,47 @@ export default function App() {
   /** Read inside the service-worker listener without re-subscribing on each nav. */
   const routeRef = useRef(route);
   routeRef.current = route;
+
+  // Google sign-in gate. While sign-in is off on the server this stays 'app'.
+  const [gate, setGate] = useState<Gate>(() => gateFor({ kind: 'unknown' }, cachedUser(), authWasEnabled()));
+
+  useEffect(() => {
+    let cancelled = false;
+    // Where the sign-in callback sent us back with a problem.
+    const params = new URLSearchParams(window.location.search);
+    const flag = params.get('auth');
+    const flagEmail = params.get('email') ?? '';
+    const flagMessage = params.get('message') ?? undefined;
+    if (flag) window.history.replaceState(null, '', window.location.pathname);
+
+    void fetchAuthState().then((state) => {
+      if (cancelled) return;
+      if (state.kind === 'off') setAuthWasEnabled(false);
+      else if (state.kind !== 'unknown') setAuthWasEnabled(true);
+
+      let next = gateFor(state, cachedUser(), authWasEnabled());
+      if (state.kind === 'signed-out' && flag === 'not-approved') {
+        next = { show: 'not-approved', email: flagEmail, contact: state.contact };
+      } else if (state.kind === 'signed-out' && flag === 'error') {
+        next = { show: 'sign-in', contact: state.contact, message: flagMessage };
+      }
+      if (next.show === 'switch-user') {
+        const before = localDbName(cachedUser());
+        setCachedUser(next.user);
+        // A different user's data lives in a different local database, which
+        // is chosen when the app loads — so reopen onto it.
+        if (localDbName(next.user) !== before) {
+          window.location.reload();
+          return;
+        }
+        next = { show: 'app' };
+      }
+      setGate(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     ensureSeeded().then(() => setReady(true));
@@ -119,7 +171,18 @@ export default function App() {
     };
   }, []);
 
-  if (!ready) {
+  if (gate.show === 'sign-in' || gate.show === 'not-approved') {
+    return (
+      <SignIn
+        mode={gate.show}
+        contact={gate.contact}
+        email={gate.show === 'not-approved' ? gate.email : undefined}
+        message={gate.show === 'sign-in' ? gate.message : undefined}
+      />
+    );
+  }
+
+  if (!ready || gate.show === 'switch-user') {
     return (
       <div className="flex min-h-dvh items-center justify-center text-slate-400">Loading…</div>
     );

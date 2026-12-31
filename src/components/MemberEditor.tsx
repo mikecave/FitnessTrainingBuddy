@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Exercise, GroupMember, PlannedSet, Side } from '../data/types';
 import { formatLoad } from '../lib/format';
+import { collapseSides, splitIntoSides } from '../lib/sides';
 import { Stepper } from './Stepper';
 import { NumberField } from './NumberField';
 
@@ -8,6 +9,9 @@ export interface MemberEditorResult {
   /** Library-level exercise name (a change renames it everywhere). */
   name: string;
   member: GroupMember;
+  /** Library-level: single-side, and which side(s) new workouts train. */
+  unilateral: boolean;
+  sideMode?: Side;
 }
 
 export const AUTOSAVE_INTERVAL_MS = 60_000;
@@ -44,12 +48,16 @@ export default function MemberEditor({
   const [variationNote, setVariationNote] = useState(member.variationNote ?? '');
   const [sets, setSets] = useState<PlannedSet[]>(() => structuredClone(member.sets));
   const [byFeel, setByFeel] = useState(member.byFeel ?? sectionByFeel);
+  const [unilateral, setUnilateral] = useState(exercise.unilateral);
+  const [sideMode, setSideMode] = useState<Side | undefined>(exercise.sideMode);
   const [autoSavedAt, setAutoSavedAt] = useState<string | null>(null);
 
   function buildResult(): MemberEditorResult | null {
     if (!name.trim() || sets.length === 0) return null;
     return {
       name: name.trim(),
+      unilateral,
+      ...(unilateral && sideMode ? { sideMode } : {}),
       member: {
         exerciseId: member.exerciseId,
         // Only stored when it differs from the section, so the common case
@@ -270,7 +278,7 @@ export default function MemberEditor({
           >
             ＋ add set
           </button>
-          {exercise.unilateral && !sets.some((x) => x.side) && (
+          {unilateral && exercise.unilateral && !sets.some((x) => x.side) && (
             // Conversion path for single-side exercises created before sides
             // existed, where one row meant "this many reps per side".
             <button
@@ -288,6 +296,45 @@ export default function MemberEditor({
             </button>
           )}
         </div>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={unilateral}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setUnilateral(on);
+              setSets(on ? splitIntoSides(sets) : collapseSides(sets));
+              if (!on) setSideMode(undefined);
+            }}
+            className="h-5 w-5"
+          />
+          <span className="text-xs uppercase tracking-wide text-slate-400">Single-side</span>
+        </label>
+        {unilateral && (
+          <div role="group" aria-label="Sides to train" className="ml-auto flex overflow-hidden rounded-lg bg-slate-800 text-xs">
+            {(
+              [
+                [undefined, 'Both'],
+                ['L', 'Left only'],
+                ['R', 'Right only'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={label}
+                onClick={() => setSideMode(mode)}
+                aria-pressed={sideMode === mode}
+                className={`px-3 py-2 font-medium ${
+                  sideMode === mode ? 'bg-sky-600 text-white' : 'text-slate-300 active:bg-slate-700'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="mb-3 flex items-center gap-2 text-sm">
