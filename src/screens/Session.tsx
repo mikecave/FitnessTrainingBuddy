@@ -34,7 +34,6 @@ import {
   updateSession,
 } from '../data/repo';
 import type {
-  ChangesTo,
   Exercise,
   Load,
   LoggedSet,
@@ -88,44 +87,6 @@ type Path = SessionPath;
 
 function samePath(a: Path | null, b: Path): boolean {
   return a !== null && a.si === b.si && a.gi === b.gi && a.mi === b.mi;
-}
-
-/** Where exercises added, removed or regrouped mid-workout go: today only,
- *  the template too, or ask each time. A switch rather than a question after
- *  every change (feedback 27 and 29 Nov), set per workout and starting on
- *  "Today only". The old question pointed at a card by position, so after a
- *  removal its "add to the template" silently did nothing and, still open,
- *  hid "＋ Add exercise" (5 Oct bugs); the ask mode here asks up front, in the
- *  add form, or keys its question on an exercise, never a position. */
-const CHANGES_OPTIONS: { value: ChangesTo; label: string }[] = [
-  { value: 'today', label: 'Today only' },
-  { value: 'template', label: 'Template too' },
-  { value: 'ask', label: 'Ask me' },
-];
-
-function ChangesToToggle({ value, onChange }: { value: ChangesTo; onChange: (next: ChangesTo) => void }) {
-  return (
-    <div className="mb-4">
-      <div className="mb-1 text-xs uppercase tracking-wide text-slate-500">Adding or removing exercises</div>
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Where changes go">
-        {CHANGES_OPTIONS.map((o) => {
-          const active = o.value === value;
-          return (
-            <button
-              key={o.value}
-              onClick={() => !active && onChange(o.value)}
-              aria-pressed={active}
-              className={`rounded-lg py-1.5 text-xs font-semibold ${
-                active ? 'bg-sky-600/30 text-sky-200' : 'text-slate-400 active:bg-slate-800'
-              }`}
-            >
-              {o.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
 }
 
 function updateMember(
@@ -781,7 +742,11 @@ export default function Session({ onExit }: { onExit: () => void }) {
   /** A blank workout's template is a hidden placeholder that must stay empty,
    *  so its changes are always today-only (until "Save as new template"). */
   const isBlank = !!template?.hidden;
-  const changesTo: ChangesTo = isBlank ? 'today' : (session.changesTo ?? 'today');
+  /** Adds, removals and regroups always ask "today or the template too?" in
+   *  one tap (the add form ends in both buttons). A per-workout switch for
+   *  this was tried and dropped as redundant. Blank workouts have no template,
+   *  so their changes are today-only. */
+  const askTemplate = !isBlank;
 
   /** Run a template write, showing a failure instead of swallowing it. */
   async function templateWrite(write: () => Promise<void>) {
@@ -811,13 +776,13 @@ export default function Session({ onExit }: { onExit: () => void }) {
     };
   }
 
-  /** After a superset or section change: carry it into the template per the
-   *  switch (or the add form's answer, in Ask me mode), so next week starts
-   *  with the same grouping. */
+  /** After a superset or section change: carry it into the template if the
+   *  user says so (up front in the add form, or by the banner), so next week
+   *  starts with the same grouping. */
   async function regrouped(next: SessionData, exerciseId: string, answer?: boolean) {
     persist(next);
     setPendingRegroup(null);
-    const keep = answer ?? (changesTo === 'template' ? true : changesTo === 'ask' ? null : false);
+    const keep = answer ?? (askTemplate ? null : false);
     if (keep === null) {
       setPendingRegroup(exerciseId);
       return;
@@ -988,7 +953,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
       sections.splice(si, 0, newSection);
     }
     setAdding(false);
-    if (result.toTemplate ?? changesTo === 'template') {
+    if (result.toTemplate) {
       const { addedAdHoc: _a, ...kept } = member;
       sections[si] = { ...sections[si], groups: [...sections[si].groups, { members: [kept] }] };
       persist({ ...session!, sections });
@@ -1016,14 +981,14 @@ export default function Session({ onExit }: { onExit: () => void }) {
     setSession(await setSessionWeekType(session!.id, next));
   }
 
-  /** Remove per the switch. Only asks when logged sets would be thrown away
-   *  (not undoable), or in Ask me mode, or "Template too" can't apply. */
+  /** Asks today-or-template, or confirms when logged sets would be thrown
+   *  away (not undoable). A blank workout with nothing logged just removes. */
   function requestRemove(path: Path) {
-    if (changesTo === 'ask' || loggedSetCount(session!, path) > 0) {
+    if (askTemplate || loggedSetCount(session!, path) > 0) {
       setRemoving(path);
       return;
     }
-    void handleRemove(path, changesTo === 'template' && isInTemplate(path));
+    void handleRemove(path, false);
   }
 
   async function handleRemove(path: Path, alsoTemplate: boolean) {
@@ -1127,16 +1092,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
         value={session.weekType ?? 'build'}
         onChange={(next) => void handleWeekType(next)}
       />
-      {isBlank ? (
-        // A blank workout has no template for changes to go to, so the switch
-        // would do nothing here; say so rather than leave it missing.
-        <p className="mb-4 rounded-lg bg-slate-900 px-3 py-2 text-xs text-slate-400">
-          Changes: <span className="text-slate-200">today only</span> — a blank workout has no template.
-          To keep it, use <span className="text-slate-200">⧉ Save as new template</span> at the bottom.
-        </p>
-      ) : (
-        <ChangesToToggle value={changesTo} onChange={(next) => persist({ ...session, changesTo: next })} />
-      )}
 
       {pendingRegroup && (
         <div className="sticky top-0 z-20 -mx-4 mb-3 flex flex-wrap items-center justify-between gap-2 bg-sky-800 px-4 py-2 text-sm">
@@ -1672,7 +1627,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
                       }}
                       onCancelAdd={() => setAddingToGroup(null)}
                       onAdd={(result) => void handleAddToGroup({ si, gi }, result)}
-                      askTemplate={changesTo === 'ask'}
+                      askTemplate={askTemplate}
                     />
                   </SortableSessionGroup>
                 ))}
@@ -1684,7 +1639,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
 
       <div className="mt-6">
         {adding ? (
-          <AddExercise onCancel={() => setAdding(false)} onAdd={handleAdd} askTemplate={changesTo === 'ask'} />
+          <AddExercise onCancel={() => setAdding(false)} onAdd={handleAdd} askTemplate={askTemplate} />
         ) : (
           <button
             onClick={() => setAdding(true)}

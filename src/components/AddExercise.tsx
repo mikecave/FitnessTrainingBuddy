@@ -67,7 +67,7 @@ export default function AddExercise({
   fixedSectionKind?: SectionKind;
   submitLabel?: string;
   title?: string;
-  /** "Ask each time": two buttons, today only or the template too. */
+  /** End in two buttons, today's workout or the template, so the choice is one tap. */
   askTemplate?: boolean;
 }) {
   const [library, setLibrary] = useState<Exercise[]>([]);
@@ -227,7 +227,7 @@ export default function AddExercise({
               : 'bg-sky-600 active:bg-sky-500'
           }`}
         >
-          {toTemplate === undefined ? submitLabel : toTemplate ? 'Add to the template too' : `${submitLabel} — today only`}
+          {toTemplate === undefined ? submitLabel : toTemplate ? 'Add to the template' : "Add to today's workout"}
         </button>
       ))}
     </div>

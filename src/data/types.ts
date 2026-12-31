@@ -216,9 +216,8 @@ export interface Session {
   /** "Not today" was tapped on the deload suggestion for this workout, so it
    *  stays hidden (lib/deloadAdvice.ts). */
   deloadPromptDismissed?: boolean;
-  /** Where this workout's added, removed and regrouped exercises go: today
-   *  only (the default), the template too, or ask each time. Chosen per
-   *  workout, not remembered between them. */
+  /** No longer read: the per-workout "where changes go" switch was removed
+   *  (the app always asks). Kept so older synced records still type-check. */
   changesTo?: ChangesTo;
   /** How long the workout actually took, in minutes. Prefilled on the close
    *  screen from startedAt→now and then confirmed or corrected by hand: the
