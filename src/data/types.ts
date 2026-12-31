@@ -22,6 +22,13 @@ export interface Exercise {
   name: string;
   category: Category;
   unilateral: boolean;
+  /** Single-side work trained on one side only for now (e.g. one arm while the
+   *  other heals). New workouts get only that side's rows; the template keeps
+   *  its L/R pairs so switching back is instant. Absent = both sides. */
+  sideMode?: Side;
+  /** When the exercise was switched to single-side, if that happened after it
+   *  was first logged. Workouts before this read as two-handed. */
+  unilateralSince?: number;
   /** 4-digit tempo: Eccentric–Pause(bottom)–Concentric–Pause(top), e.g. "3-1-1-0". X = explosive. */
   stickyTempo?: string;
   /** Technique note that copies forward, e.g. "pause at the top". */

@@ -91,6 +91,22 @@ export default function AddExercise({
 
   const canAdd = sectionKind !== null && name.trim().length > 0;
 
+  function submit(toTemplate?: boolean) {
+    onAdd({
+      sectionKind: sectionKind!,
+      name: name.trim(),
+      existing,
+      category,
+      unilateral,
+      kg: kg === '' ? undefined : Number(kg),
+      setCount,
+      amount,
+      targetType,
+      ...(toTemplate !== undefined ? { toTemplate } : {}),
+    });
+  }
+
+
   return (
     <div className="rounded-xl bg-slate-900 p-4">
       <div className="mb-3 flex items-center justify-between">
@@ -204,20 +220,7 @@ export default function AddExercise({
         <button
           key={String(toTemplate)}
           disabled={!canAdd}
-          onClick={() =>
-            onAdd({
-              sectionKind: sectionKind!,
-              name: name.trim(),
-              existing,
-              category,
-              unilateral,
-              kg: kg === '' ? undefined : Number(kg),
-              setCount,
-              amount,
-              targetType,
-              ...(toTemplate !== undefined ? { toTemplate } : {}),
-            })
-          }
+          onClick={() => submit(toTemplate)}
           className={`w-full rounded-xl py-3 text-sm font-bold disabled:opacity-40 ${
             toTemplate
               ? 'mt-2 border border-sky-500/50 text-sky-300 active:bg-sky-500/10'

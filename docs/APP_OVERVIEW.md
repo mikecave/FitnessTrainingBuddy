@@ -33,7 +33,7 @@ The user, single user — but architected so multi-user is an extension, not a r
   - **Cool-down** *(optional)* — breathing, stretching; tick-box level.
 - **Session** — an instance of a template. **Pre-filled from two sources ("copy-forward")**: the template supplies structure and target reps, the last session supplies your loads, intensity and rest; the user only adjusts what changed. Closes with **overall session effort (1–10)**, **ending fatigue (1–10)** and **workout length in minutes** (prefilled from the clock, editable).
 - **Flexing a session** — sessions are instances, so they can diverge from their template:
-  - **Add an exercise mid-session** (from the library, or brand new): user picks which section it lands in, then is immediately asked — *just this session / add to this template / add to another template*. Default is session-only; the template is never silently changed.
+  - **Add an exercise mid-session** (from the library, or brand new): user picks which section it lands in, then is immediately asked — *just this session / add to this template* (two buttons, always shown). Default is session-only; the template is never silently changed.
   - **Skip an exercise** — one tap marks it skipped for today; history records the skip; the template is untouched (no prompt).
   - **Remove an exercise** (added 2026-09-06) — deletes it from today's workout rather than marking it skipped, behind a confirm since logged sets go with it. The confirm asks *just today* or *also remove it from the template*, and only offers the template option when the exercise is in there. Skip and remove answer different questions: "not today" vs "not any more".
   - Ad-hoc exercises **always join the exercise library**, so progression history accumulates even for exercises that belong to no template.
@@ -52,6 +52,7 @@ If the user says nothing, assume something sensible — never block logging on a
 
 ### Data-model notes
 - **Single-side work is one row per side.** `PlannedSet`/`LoggedSet` carry an optional `side: 'L' | 'R'`, and adding a unilateral exercise generates *two* rows per set, alternating L, R, L, R. Three sets is therefore six rows. This exists because rehab sides genuinely diverge — the weaker side often takes fewer reps at a lighter load — and averaging them into one row loses the asymmetry that matters. `side` is optional so pre-existing unilateral sets (where one row meant "reps per side") keep rendering as before; the template editor offers "⇄ split into L/R" to convert them. Sets are added and removed in pairs so the two sides never drift out of step.
+- **Single-side is switchable, and can train one side for a while.** The template editor's *Single-side* checkbox switches an exercise either way (splitting or folding its rows in every template), and *Both / Left only / Right only* sets `Exercise.sideMode`. A one-side exercise keeps its L/R pairs in the template, but new workouts get only that side's rows (and "add set" adds one row), so a months-long one-arm rehab needs no deleting each session. `Exercise.unilateralSince` records when an exercise became single-side, so workouts logged before that keep reading as two-handed in history and the markdown export.
  (from real seed workouts)
 
 - **Load types**: absolute kg · bodyweight · BW + added kg · band · light "as-needed" weights.

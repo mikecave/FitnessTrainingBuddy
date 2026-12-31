@@ -4,6 +4,7 @@
 
 import type { Exercise, Feedback, LoggedSet, Session, SessionExercise } from '../data/types';
 import { isByFeel } from './logging';
+import { unilateralAt } from './sides';
 import { formatLoad, formatSets, formatTarget } from './format';
 import { describeTempo, TEMPO_LEGEND } from './tempo';
 
@@ -96,9 +97,10 @@ function exerciseHeading(
   member: SessionExercise,
   exercise: Exercise,
   tracked: boolean,
+  unilateral: boolean,
 ): string {
   const mods = [
-    exercise.unilateral ? 'single-side' : null,
+    unilateral ? 'single-side' : null,
     exercise.stickyModifier ?? null,
     member.variationNote ?? null,
     // The legend travels with the digits: a bare 3-0-1-0 is unreadable later.
@@ -181,19 +183,20 @@ export function sessionToMarkdown(
         const exercise = exercises.get(member.exerciseId);
         if (!exercise) continue;
         exerciseNo++;
+        const unilateral = unilateralAt(exercise, session.startedAt);
 
         if (isByFeel(section, member)) {
           const allDone = member.sets.length > 0 && member.sets.every((s) => s.done);
-          const prescription = formatSets(member.sets, exercise.unilateral);
+          const prescription = formatSets(member.sets, unilateral);
           lines.push(
-            `- ${exerciseHeading(exerciseNo, member, exercise, false)} — ${prescription}${allDone ? ' ✓' : ''}`,
+            `- ${exerciseHeading(exerciseNo, member, exercise, false, unilateral)} — ${prescription}${allDone ? ' ✓' : ''}`,
           );
           continue;
         }
 
         lines.push('');
-        lines.push(exerciseHeading(exerciseNo, member, exercise, true));
-        lines.push(setTable(member, exercise.unilateral));
+        lines.push(exerciseHeading(exerciseNo, member, exercise, true, unilateral));
+        lines.push(setTable(member, unilateral));
       }
     }
   }
