@@ -11,7 +11,9 @@ import SessionMarkdown from './screens/SessionMarkdown';
 import Backup from './screens/Backup';
 import Feedback from './screens/Feedback';
 import LogActivity from './screens/LogActivity';
+import TextLog from './screens/TextLog';
 import Progress from './screens/Progress';
+import Exercises from './screens/Exercises';
 
 /** Five minutes: frequent enough that an open tab stays current, rare enough
  *  that a dataset changing a few times a week is not polled pointlessly. */
@@ -26,7 +28,9 @@ type Route =
   | { view: 'progress'; exerciseId?: string }
   | { view: 'backup' }
   | { view: 'feedback' }
-  | { view: 'activity' };
+  | { view: 'activity' }
+  | { view: 'textlog' }
+  | { view: 'exercises' };
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -136,13 +140,25 @@ export default function App() {
           onOpenHistory={() => setRoute({ view: 'history' })}
           onOpenBackup={() => setRoute({ view: 'backup' })}
           onOpenFeedback={() => setRoute({ view: 'feedback' })}
+          onOpenExercises={() => setRoute({ view: 'exercises' })}
           onLogActivity={() => setRoute({ view: 'activity' })}
+          onLogText={() => setRoute({ view: 'textlog' })}
         />
       )}
       {route.view === 'backup' && <Backup onBack={() => setRoute({ view: 'home' })} />}
       {route.view === 'feedback' && <Feedback onBack={() => setRoute({ view: 'home' })} />}
+      {route.view === 'exercises' && <Exercises onBack={() => setRoute({ view: 'home' })} />}
       {route.view === 'activity' && (
         <LogActivity
+          onBack={() => setRoute({ view: 'home' })}
+          onLogged={() => {
+            setDataVersion((v) => v + 1);
+            setRoute({ view: 'history' });
+          }}
+        />
+      )}
+      {route.view === 'textlog' && (
+        <TextLog
           onBack={() => setRoute({ view: 'home' })}
           onLogged={() => {
             setDataVersion((v) => v + 1);

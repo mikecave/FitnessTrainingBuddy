@@ -4,6 +4,7 @@ import {
   getActiveSession,
   listDoneSessions,
   listTemplates,
+  startBlankSession,
   startSession,
 } from '../data/repo';
 import type { Session, Template, TemplateGroup } from '../data/types';
@@ -139,7 +140,9 @@ export default function Home({
   onOpenHistory,
   onOpenBackup,
   onOpenFeedback,
+  onOpenExercises,
   onLogActivity,
+  onLogText,
 }: {
   onOpenTemplate: (id: string) => void;
   onEditTemplate: (id: string) => void;
@@ -147,7 +150,9 @@ export default function Home({
   onOpenHistory: () => void;
   onOpenBackup: () => void;
   onOpenFeedback: () => void;
+  onOpenExercises: () => void;
   onLogActivity: () => void;
+  onLogText: () => void;
 }) {
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [active, setActive] = useState<Session | null | undefined>(undefined);
@@ -160,7 +165,7 @@ export default function Home({
   const syncError = getLastSyncError();
 
   useEffect(() => {
-    listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio')));
+    listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio' && !t.hidden)));
     getActiveSession().then((s) => setActive(s ?? null));
     listDoneSessions().then((all) => setLastDone(lastDoneByTemplate(all)));
   }, []);
@@ -198,7 +203,7 @@ export default function Home({
       group: groupOf(t),
       copyFromTemplateId: t.id,
     });
-    listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio')));
+    listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio' && !t.hidden)));
   }
 
   return (
@@ -362,7 +367,7 @@ export default function Home({
               onCancel={() => setAdding(false)}
               onCreated={() => {
                 setAdding(false);
-                listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio')));
+                listTemplates().then((all) => setTemplates(all.filter((t) => t.kind !== 'cardio' && !t.hidden)));
               }}
             />
           ) : (
@@ -374,11 +379,37 @@ export default function Home({
             </button>
           ))}
 
+        {!active && (
+          <button
+            onClick={async () => {
+              await startBlankSession();
+              onSessionStarted();
+            }}
+            className="rounded-2xl border border-emerald-700/60 bg-emerald-950/40 py-4 text-sm font-semibold text-emerald-300 active:bg-emerald-900/50"
+          >
+            ▶ Start a blank workout
+          </button>
+        )}
+
+        <button
+          onClick={onLogText}
+          className="rounded-2xl border border-sky-700/60 bg-sky-950/40 py-4 text-sm font-semibold text-sky-300 active:bg-sky-900/50"
+        >
+          ✎ Log a workout by text
+        </button>
+
         <button
           onClick={onLogActivity}
           className="rounded-2xl border border-dashed border-slate-700 py-4 text-sm font-medium text-slate-400 active:bg-slate-900"
         >
           ＋ Log cardio / yoga / other
+        </button>
+
+        <button
+          onClick={onOpenExercises}
+          className="rounded-2xl border border-dashed border-slate-700 py-4 text-sm font-medium text-slate-400 active:bg-slate-900"
+        >
+          ☰ Exercise library
         </button>
       </div>
     </div>

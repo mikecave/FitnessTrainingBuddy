@@ -63,7 +63,7 @@ function workingSets(session: Session, exerciseId: string): LoggedSet[] {
     section.groups.flatMap((g) =>
       g.members
         .filter((m) => m.exerciseId === exerciseId && !m.skipped && !isByFeel(section, m))
-        .flatMap((m) => m.sets.filter((s) => s.done && !s.warmup)),
+        .flatMap((m) => m.sets.filter((s) => s.done && !s.warmup && !s.drop)),
     ),
   );
 }
@@ -153,7 +153,7 @@ export function exercisesWithHistory(
       for (const group of section.groups) {
         for (const m of group.members) {
           // By-feel ticks have no numbers to chart.
-          if (m.skipped || isByFeel(section, m) || !m.sets.some((s) => s.done && !s.warmup)) continue;
+          if (m.skipped || isByFeel(section, m) || !m.sets.some((s) => s.done && !s.warmup && !s.drop)) continue;
           const entry = seen.get(m.exerciseId) ?? { workouts: new Set(), lastDate: session.date };
           entry.workouts.add(session.id);
           entry.lastDate = session.date;

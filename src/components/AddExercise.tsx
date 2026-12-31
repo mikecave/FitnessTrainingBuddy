@@ -10,7 +10,7 @@ const SECTIONS: { kind: SectionKind; label: string }[] = [
   { kind: 'cooldown', label: 'Cool-down' },
 ];
 
-const CATEGORIES: Category[] = ['strength', 'rehab', 'flexibility', 'accessory', 'movement', 'breathing'];
+export const CATEGORIES: Category[] = ['strength', 'rehab', 'flexibility', 'accessory', 'movement', 'breathing'];
 
 export interface AddExerciseResult {
   sectionKind: SectionKind;
@@ -25,6 +25,8 @@ export interface AddExerciseResult {
   /** Reps for 'reps' sets, seconds for 'duration' sets. */
   amount: number;
   targetType: 'reps' | 'duration';
+  /** Set when the form asked where it goes: true = the template too. */
+  toTemplate?: boolean;
 }
 
 /** The form's uniform sets as template-ready planned sets. */
@@ -57,6 +59,7 @@ export default function AddExercise({
   fixedSectionKind,
   submitLabel = 'Add to workout',
   title = 'Add exercise',
+  askTemplate = false,
 }: {
   onCancel: () => void;
   onAdd: (result: AddExerciseResult) => void;
@@ -64,6 +67,8 @@ export default function AddExercise({
   fixedSectionKind?: SectionKind;
   submitLabel?: string;
   title?: string;
+  /** "Ask each time": two buttons, today only or the template too. */
+  askTemplate?: boolean;
 }) {
   const [library, setLibrary] = useState<Exercise[]>([]);
   const [sectionKind, setSectionKind] = useState<SectionKind | null>(fixedSectionKind ?? null);
@@ -195,25 +200,33 @@ export default function AddExercise({
         <span className="shrink-0 text-slate-500">kg</span>
       </div>
 
-      <button
-        disabled={!canAdd}
-        onClick={() =>
-          onAdd({
-            sectionKind: sectionKind!,
-            name: name.trim(),
-            existing,
-            category,
-            unilateral,
-            kg: kg === '' ? undefined : Number(kg),
-            setCount,
-            amount,
-            targetType,
-          })
-        }
-        className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold disabled:opacity-40 active:bg-sky-500"
-      >
-        {submitLabel}
-      </button>
+      {(askTemplate ? [false, true] : [undefined]).map((toTemplate) => (
+        <button
+          key={String(toTemplate)}
+          disabled={!canAdd}
+          onClick={() =>
+            onAdd({
+              sectionKind: sectionKind!,
+              name: name.trim(),
+              existing,
+              category,
+              unilateral,
+              kg: kg === '' ? undefined : Number(kg),
+              setCount,
+              amount,
+              targetType,
+              ...(toTemplate !== undefined ? { toTemplate } : {}),
+            })
+          }
+          className={`w-full rounded-xl py-3 text-sm font-bold disabled:opacity-40 ${
+            toTemplate
+              ? 'mt-2 border border-sky-500/50 text-sky-300 active:bg-sky-500/10'
+              : 'bg-sky-600 active:bg-sky-500'
+          }`}
+        >
+          {toTemplate === undefined ? submitLabel : toTemplate ? 'Add to the template too' : `${submitLabel} — today only`}
+        </button>
+      ))}
     </div>
   );
 }

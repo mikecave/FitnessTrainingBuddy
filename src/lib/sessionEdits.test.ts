@@ -5,6 +5,7 @@ import {
   findGroupOf,
   joinGroups,
   loggedSetCount,
+  moveMemberToSection,
   removeMemberAt,
   splitMember,
   withExtraSet,
@@ -176,5 +177,24 @@ describe('removing and re-adding sets (F9)', () => {
     ]);
     const back = withExtraSet(withoutLastSet(sided));
     expect(back.sets.map((s) => [s.side, s.target])).toEqual(sided.sets.map((s) => [s.side, s.target]));
+  });
+});
+
+describe('moveMemberToSection', () => {
+  it('creates Secondary after Primary and moves the exercise there with its logged sets', () => {
+    const s = sessionWith([[member('a')], [member('b', [set(true), set(false)])]]);
+    const next = moveMemberToSection(s, { si: 1, gi: 1, mi: 0 }, 'secondary');
+    expect(next.sections.map((x) => x.kind)).toEqual(['warmup', 'primary', 'secondary']);
+    expect(ids(next)).toEqual([['a']]);
+    expect(next.sections[2].logging).toBe('tracked');
+    expect(next.sections[2].groups[0].members[0].sets.map((x) => x.done)).toEqual([true, false]);
+  });
+
+  it('takes the exercise out of its superset and appends it to an existing section', () => {
+    const s = sessionWith([[member('a'), member('b')]]);
+    s.sections.push({ kind: 'secondary', logging: 'tracked', groups: [{ members: [member('c')] }] });
+    const next = moveMemberToSection(s, { si: 1, gi: 0, mi: 0 }, 'secondary');
+    expect(ids(next)).toEqual([['b']]);
+    expect(next.sections[2].groups.map((g) => g.members.map((m) => m.exerciseId))).toEqual([['c'], ['a']]);
   });
 });

@@ -5,6 +5,7 @@
 #   npx wrangler pages project create fitbuddy
 #   npx wrangler pages secret put SYNC_TOKEN --project-name fitbuddy
 #   npx wrangler pages secret put EXPORT_TOKEN --project-name fitbuddy   # optional, for exports
+#   npx wrangler pages secret put ANTHROPIC_API_KEY --project-name fitbuddy   # optional, for "Log a workout by text"
 name = "fitbuddy"
 compatibility_date = "2026-08-18"
 pages_build_output_dir = "dist"

@@ -165,6 +165,32 @@ describe('sessionToMarkdown', () => {
     expect(md).toContain('| 1 | 25kg | 8 / side |');
   });
 
+  it('marks drop sets (d) and names the tempo with its legend', () => {
+    const primary = session.sections[1];
+    const [pull, row] = primary.groups[0].members;
+    const withDrop: Session = {
+      ...session,
+      sections: session.sections.map((s) =>
+        s !== primary
+          ? s
+          : {
+              ...s,
+              groups: [
+                {
+                  members: [
+                    { ...pull, tempo: '3-0-1-0' },
+                    { ...row, sets: [{ ...row.sets[0], drop: true }] },
+                  ],
+                },
+              ],
+            },
+      ),
+    };
+    const out = sessionToMarkdown(withDrop, 'Upper Body 1', exercises);
+    expect(out).toContain('**1. Pull-ups** — slow down 3-0-1-0 (seconds: down · pause · up · pause) — intensity 8/10');
+    expect(out).toContain('| 1 | 25kg | 8 / side (d) |');
+  });
+
   it('renders loose cool-down items as bullets with a done tick', () => {
     expect(md).toContain('- **3. Pectoral stretch** — 2×30s @ BW ✓');
   });

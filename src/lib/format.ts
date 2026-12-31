@@ -36,7 +36,7 @@ function sameSet(a: PlannedSet, b: PlannedSet): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** "2×6r @ BW (w) · 4r @ BW+10kg · 3×3r @ BW+15kg ★" (★ = main work sets, (w) = warm-up sets)
+/** "2×6r @ BW (w) · 4r @ BW+10kg · 3×3r @ BW+15kg ★" (★ = main work sets, (w) = warm-up sets, (d) = drop sets)
  *
  *  Single-side work is stored one row per side (L, R, L, R…). A summary reads
  *  better as the per-side prescription than as every row, so we summarise from
@@ -65,6 +65,7 @@ function formatSetList(sets: PlannedSet[], perSide: boolean): string {
       ? `${count}${target} @ ${formatLoad(s.load)}`
       : `${count ? `${count} ` : ''}${formatLoad(s.load)}`.trim();
     if (s.warmup) body += ' (w)';
+    if (s.drop) body += ' (d)';
     parts.push(s.mainWork ? `${body} ★` : body);
     i = j + 1;
   }

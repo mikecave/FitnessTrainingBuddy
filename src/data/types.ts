@@ -58,6 +58,10 @@ export interface PlannedSet {
   mainWork?: boolean;
   /** Warm-up/ramp-in set — flagged with a (w) marker, excluded from progression. */
   warmup?: boolean;
+  /** Drop set — flagged with a (d) marker. Just the flag: how much was dropped
+   *  is in the load already. Excluded from progression, since it is lighter on
+   *  purpose and would read as a weaker set. */
+  drop?: boolean;
 }
 
 /** One exercise's slot inside a group: its rest, prescription and workout-specific intensity. */
@@ -80,6 +84,8 @@ export interface GroupMember {
 export interface ExerciseGroup {
   members: GroupMember[];
 }
+
+export type ChangesTo = 'today' | 'template' | 'ask';
 
 export type SectionKind = 'warmup' | 'primary' | 'secondary' | 'cooldown';
 
@@ -108,6 +114,9 @@ export interface Template {
   /** Set by the user in the template editor; otherwise inferred. */
   group?: TemplateGroup;
   timeCapMin?: number;
+  /** Backs sessions without being offered on Home — the "Quick log"
+   *  template that text-logged workouts sit under (repo.logTextWorkout). */
+  hidden?: boolean;
   sections: Section[];
   updatedAt: number;
 }
@@ -125,6 +134,8 @@ export interface LoggedSet {
   mainWork?: boolean;
   /** Warm-up/ramp-in set — toggleable mid-session, copies forward. */
   warmup?: boolean;
+  /** Drop set — see PlannedSet.drop. Toggleable mid-session, copies forward. */
+  drop?: boolean;
   note?: string;
   done: boolean;
 }
@@ -135,6 +146,12 @@ export interface SessionExercise {
   byFeel?: boolean;
   intensity: number;
   variationNote?: string;
+  /** Lifting tempo for this exercise today, 4 digits Eccentric–Pause–
+   *  Concentric–Pause, e.g. "3-1-1-0" (lib/tempo.ts). Absent = a normal,
+   *  unremarked tempo, so it is only ever filled in for a deliberate change.
+   *  Lives on the session (copied forward from the last workout) rather than
+   *  on the Exercise, so history keeps the tempo each workout was done at. */
+  tempo?: string;
   restAfterSec: number;
   sets: LoggedSet[];
   /** Added mid-session to this instance only — not copied forward. Cleared if promoted into the template. */
@@ -192,6 +209,10 @@ export interface Session {
   /** "Not today" was tapped on the deload suggestion for this workout, so it
    *  stays hidden (lib/deloadAdvice.ts). */
   deloadPromptDismissed?: boolean;
+  /** Where this workout's added, removed and regrouped exercises go: today
+   *  only (the default), the template too, or ask each time. Chosen per
+   *  workout, not remembered between them. */
+  changesTo?: ChangesTo;
   /** How long the workout actually took, in minutes. Prefilled on the close
    *  screen from startedAt→now and then confirmed or corrected by hand: the
    *  clock can be wrong (a session started early, or left open afterwards),

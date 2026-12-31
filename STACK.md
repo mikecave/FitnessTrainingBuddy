@@ -27,6 +27,7 @@ Eight packages, all load-bearing:
 | `dexie` | IndexedDB wrapper — the on-device database, and the source of truth while offline | Raw IndexedDB is famously awkward; Dexie gives typed tables, transactions and versioned schema upgrades |
 | `ulid` | Record ids | Sortable by creation time, unlike UUIDs — which is what makes last-write-wins sync and "newest first" ordering work. Uses the **monotonic** factory so two records created in the same millisecond still order correctly |
 | `@dnd-kit/core`, `/sortable`, `/utilities` | Drag to reorder exercises | Touch drag-and-drop with a pointer sensor is genuinely hard to get right on a phone |
+| `@anthropic-ai/sdk` | Claude API client, used **only server-side** by `/api/parse` (text logging) | Typed errors, retries and the structured-output request shape. Never imported by the app, so it adds nothing to the phone bundle |
 
 `zustand` was in the original plan and removed on 2026-09-15 — it was never
 imported. State is local `useState` plus the repo layer, which has been enough.
@@ -55,6 +56,7 @@ skill in `.claude/skills/`, not as a project dependency.
 |---|---|
 | Hosting | **Cloudflare Pages** (free tier, HTTPS, installable PWA) |
 | Sync API | **Cloudflare Pages Function** at `/api/sync` (`functions/api/sync.ts`) |
+| Text logging | **Pages Function** at `/api/parse` (`functions/api/parse.ts`) calls the **Claude API** (Haiku 5.5 by default, `PARSE_MODEL` overrides) to read a typed/dictated workout into sets. Needs the `ANTHROPIC_API_KEY` Pages secret; billed pay-as-you-go on that Console account, a fraction of a cent per workout. The only feature that needs a connection |
 | Sync database | **Cloudflare D1** (SQLite), database `fitbuddy-sync` |
 | Code | **GitHub** — this repo holds code only; each instance's config and data live in a separate private repo checked out at `./private` (see README) |
 | Data backup | Optional: `/api/export?format=backup` (read-only key) returns every record in the app's import format, for a scheduled job in your private repo to commit |

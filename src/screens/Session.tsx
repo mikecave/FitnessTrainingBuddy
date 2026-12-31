@@ -24,15 +24,17 @@ import {
   finishSession,
   getActiveSession,
   getTemplate,
+  membersFromList,
   removeExerciseFromTemplate,
+  saveSessionAsTemplate,
   setSessionWeekType,
   listSessionsForTemplate,
-  listTemplates,
   regroupTemplate,
   updateExercise,
   updateSession,
 } from '../data/repo';
 import type {
+  ChangesTo,
   Exercise,
   Load,
   LoggedSet,
@@ -52,6 +54,7 @@ import {
   joinGroups,
   loggedSetCount,
   memberToGroupMember,
+  moveMemberToSection,
   removeMemberAt,
   splitMember,
   withExtraSet,
@@ -66,6 +69,8 @@ import { RotationLockButton } from '../components/RotationLockButton';
 import { maybeSync } from '../data/sync';
 import { isByFeel } from '../lib/logging';
 import { deloadAdvice } from '../lib/deloadAdvice';
+import TempoPicker from '../components/TempoPicker';
+import { describeTempo } from '../lib/tempo';
 
 const SECTION_LABELS: Record<SectionKind, string> = {
   warmup: 'Warm-up',
@@ -84,13 +89,43 @@ function samePath(a: Path | null, b: Path): boolean {
   return a !== null && a.si === b.si && a.gi === b.gi && a.mi === b.mi;
 }
 
-/** A superset changed today, awaiting "keep it in the template?". Keyed on an
- *  exercise in the changed group, not its position: positions shift with every
- *  structural edit, the exercise does not. */
-type RegroupPrompt = { exerciseId: string; message: string };
+/** Where exercises added, removed or regrouped mid-workout go: today only,
+ *  the template too, or ask each time. A switch rather than a question after
+ *  every change (feedback 27 and 29 Nov), set per workout and starting on
+ *  "Today only". The old question pointed at a card by position, so after a
+ *  removal its "add to the template" silently did nothing and, still open,
+ *  hid "＋ Add exercise" (5 Oct bugs); the ask mode here asks up front, in the
+ *  add form, or keys its question on an exercise, never a position. */
+const CHANGES_OPTIONS: { value: ChangesTo; label: string }[] = [
+  { value: 'today', label: 'Today only' },
+  { value: 'template', label: 'Template too' },
+  { value: 'ask', label: 'Ask me' },
+];
 
-/** A just-added ad-hoc exercise awaiting the promote decision. */
-type PromotePrompt = { path: Path; sectionKind: SectionKind; exerciseName: string };
+function ChangesToToggle({ value, onChange }: { value: ChangesTo; onChange: (next: ChangesTo) => void }) {
+  return (
+    <div className="mb-4">
+      <div className="mb-1 text-xs uppercase tracking-wide text-slate-500">Adding or removing exercises</div>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Where changes go">
+        {CHANGES_OPTIONS.map((o) => {
+          const active = o.value === value;
+          return (
+            <button
+              key={o.value}
+              onClick={() => !active && onChange(o.value)}
+              aria-pressed={active}
+              className={`rounded-lg py-1.5 text-xs font-semibold ${
+                active ? 'bg-sky-600/30 text-sky-200' : 'text-slate-400 active:bg-slate-800'
+              }`}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function updateMember(
   session: SessionData,
@@ -147,11 +182,26 @@ function WarmupBubble({ active, onToggle }: { active: boolean; onToggle: () => v
     <button
       onClick={onToggle}
       aria-label={active ? 'Warm-up set (tap to unmark)' : 'Mark as warm-up set'}
-      className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold uppercase ${
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
         active ? 'bg-amber-500/25 text-amber-300' : 'bg-slate-700 text-slate-500'
       }`}
     >
       W
+    </button>
+  );
+}
+
+/** (d) — a drop set. Only the flag: the dropped weight is in the load already. */
+function DropBubble({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-label={active ? 'Drop set (tap to unmark)' : 'Mark as drop set'}
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+        active ? 'bg-rose-500/25 text-rose-300' : 'bg-slate-700 text-slate-500'
+      }`}
+    >
+      D
     </button>
   );
 }
@@ -162,12 +212,16 @@ function ConfirmableSetRow({
   onConfirm,
   onEdit,
   onToggleWarmup,
+  onToggleDrop,
+  onAddWeight,
 }: {
   set: LoggedSet;
   unilateral: boolean;
   onConfirm: (actuals: { reps?: number; seconds?: number }, load: Load) => void;
   onEdit: () => void;
   onToggleWarmup: () => void;
+  onToggleDrop: () => void;
+  onAddWeight: () => void;
 }) {
   const isDuration = set.target.type === 'duration';
   const showKgInput = set.load.type === 'kg' || set.load.type === 'bw_plus_kg';
@@ -197,6 +251,7 @@ function ConfirmableSetRow({
               : formatTarget(set.target)}{' '}
           @ {formatLoad(set.load)}
           {set.warmup && <span className="ml-1.5 text-xs text-amber-300/80">(w)</span>}
+          {set.drop && <span className="ml-1.5 text-xs text-rose-300/80">(d)</span>}
         </span>
         <button onClick={onEdit} className="text-xs text-sky-400">
           Edit
@@ -226,8 +281,13 @@ function ConfirmableSetRow({
         placeholder={set.target.type === 'amrap' ? 'reps' : undefined}
         tone="row"
       />
-      <span className="text-xs text-slate-500 shrink-0">
-        {isDuration ? 's' : `r${unilateral && !set.side ? '/side' : ''}`}
+      {/* A BW + kg row is the widest there is: it drops "/side" (the card
+          already says single-side), and on narrow phones the unit altogether,
+          or ✓ is pushed off the card. */}
+      <span
+        className={`text-xs text-slate-500 shrink-0 ${set.load.type === 'bw_plus_kg' ? 'max-[379px]:hidden' : ''}`}
+      >
+        {isDuration ? 's' : `r${unilateral && !set.side && set.load.type !== 'bw_plus_kg' ? '/side' : ''}`}
       </span>
       {showKgInput ? (
         <>
@@ -244,11 +304,26 @@ function ConfirmableSetRow({
               off the card; every load here is kg, so nothing is lost. */}
           <span className="shrink-0 text-xs text-slate-500 max-[379px]:hidden">kg</span>
         </>
+      ) : set.load.type === 'bw' ? (
+        // Bodyweight can take weight on (a vest, a dumbbell): this turns the
+        // rest of the exercise's sets into BW + kg with a box to type into.
+        <button
+          onClick={onAddWeight}
+          aria-label="Add weight"
+          className="shrink-0 rounded-md border border-slate-600 px-1.5 py-1 text-xs text-slate-300 active:bg-slate-700"
+        >
+          BW <span className="text-sky-400">＋kg</span>
+        </button>
       ) : (
         <span className="text-xs text-slate-400 truncate">{formatLoad(set.load)}</span>
       )}
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <WarmupBubble active={!!set.warmup} onToggle={onToggleWarmup} />
+        {/* Stacked, not side by side: a second bubble in line pushed ✓ off
+            the card at phone width. */}
+        <span className="flex flex-col gap-1">
+          <WarmupBubble active={!!set.warmup} onToggle={onToggleWarmup} />
+          <DropBubble active={!!set.drop} onToggle={onToggleDrop} />
+        </span>
         <button
           onClick={() => {
             const amountNum = amount === '' ? undefined : Number(amount);
@@ -257,7 +332,9 @@ function ConfirmableSetRow({
               const kgNum = Number(kg);
               load =
                 set.load.type === 'bw_plus_kg'
-                  ? { type: 'bw_plus_kg', kg: kgNum }
+                  ? kgNum > 0
+                    ? { type: 'bw_plus_kg', kg: kgNum }
+                    : { type: 'bw' }
                   : { type: 'kg', kg: kgNum };
             }
             onConfirm(isDuration ? { seconds: amountNum } : { reps: amountNum }, load);
@@ -523,8 +600,8 @@ function samePos(a: GroupPos | null, b: GroupPos): boolean {
  *  reorder gesture, and telling "drop onto" from "drop between" apart
  *  mid-workout on a phone was the unreliable part.
  *
- *  After any change the card asks whether to keep it in the template, since
- *  the template decides next week's grouping. */
+ *  Whether a change also goes into the template follows the "Changes" switch
+ *  at the top, since the template decides next week's grouping. */
 function GroupSupersetControls({
   pos,
   isSuperset,
@@ -532,15 +609,13 @@ function GroupSupersetControls({
   joining,
   adding,
   sectionKind,
-  prompt,
   onStartJoin,
   onCancelJoin,
   onJoinHere,
   onStartAdd,
   onCancelAdd,
   onAdd,
-  onKeepInTemplate,
-  onJustToday,
+  askTemplate,
 }: {
   pos: GroupPos;
   isSuperset: boolean;
@@ -550,15 +625,13 @@ function GroupSupersetControls({
   joining: GroupPos | null;
   adding: boolean;
   sectionKind: SectionKind;
-  prompt: RegroupPrompt | null;
   onStartJoin: () => void;
   onCancelJoin: () => void;
   onJoinHere: () => void;
   onStartAdd: () => void;
   onCancelAdd: () => void;
   onAdd: (result: AddExerciseResult) => void;
-  onKeepInTemplate: (prompt: RegroupPrompt) => void;
-  onJustToday: () => void;
+  askTemplate: boolean;
 }) {
   if (joining) {
     if (samePos(joining, pos)) {
@@ -588,6 +661,7 @@ function GroupSupersetControls({
           title={isSuperset ? 'Add to superset' : 'Pair into a superset'}
           fixedSectionKind={sectionKind}
           submitLabel="Add to superset"
+          askTemplate={askTemplate}
           onCancel={onCancelAdd}
           onAdd={onAdd}
         />
@@ -597,27 +671,6 @@ function GroupSupersetControls({
 
   return (
     <>
-      {prompt && (
-        <div className="mt-3 rounded-lg border border-violet-500/30 p-3">
-          <p className="mb-2 text-xs text-slate-300">
-            {prompt.message} Keep it in the template for next time?
-          </p>
-          <div className="flex gap-2">
-            <button
-              onClick={onJustToday}
-              className="flex-1 rounded-lg bg-slate-800 py-2 text-xs font-semibold active:bg-slate-700"
-            >
-              Just today
-            </button>
-            <button
-              onClick={() => onKeepInTemplate(prompt)}
-              className="flex-1 rounded-lg bg-violet-600 py-2 text-xs font-bold active:bg-violet-500"
-            >
-              Keep in template
-            </button>
-          </div>
-        </div>
-      )}
       {!tickOnly && (
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-800/60 pt-2 text-xs">
           <button onClick={onStartJoin} className="whitespace-nowrap text-violet-300">
@@ -671,9 +724,16 @@ export default function Session({ onExit }: { onExit: () => void }) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingIncomplete, setConfirmingIncomplete] = useState(false);
   const [removing, setRemoving] = useState<Path | null>(null);
+  const [tempoFor, setTempoFor] = useState<Path | null>(null);
   const [adding, setAdding] = useState(false);
-  const [promote, setPromote] = useState<PromotePrompt | null>(null);
-  const [otherTemplates, setOtherTemplates] = useState<Template[] | null>(null);
+  /** A superset or section change awaiting "keep it in the template?" (Ask
+   *  me mode), keyed on the exercise moved, never its position. */
+  const [pendingRegroup, setPendingRegroup] = useState<string | null>(null);
+  const [planDraft, setPlanDraft] = useState('');
+  const [planNote, setPlanNote] = useState<string | null>(null);
+  const [savingAs, setSavingAs] = useState(false);
+  const [newTemplateName, setNewTemplateName] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
   const [editingDescOf, setEditingDescOf] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Path | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -685,7 +745,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
   // one it should be supersetted with.
   const [joining, setJoining] = useState<GroupPos | null>(null);
   const [addingToGroup, setAddingToGroup] = useState<GroupPos | null>(null);
-  const [regroupPrompt, setRegroupPrompt] = useState<RegroupPrompt | null>(null);
   /** Earlier workouts of this template, for the deload suggestion. */
   const [templateHistory, setTemplateHistory] = useState<SessionData[]>([]);
 
@@ -716,6 +775,110 @@ export default function Session({ onExit }: { onExit: () => void }) {
   function persist(next: SessionData) {
     setSession(next);
     void updateSession(next);
+  }
+
+  /** A blank workout's template is a hidden placeholder that must stay empty,
+   *  so its changes are always today-only (until "Save as new template"). */
+  const isBlank = !!template?.hidden;
+  const changesTo: ChangesTo = isBlank ? 'today' : (session.changesTo ?? 'today');
+
+  /** Run a template write, showing a failure instead of swallowing it. */
+  async function templateWrite(write: () => Promise<void>) {
+    setActionError(null);
+    try {
+      await write();
+      setTemplate((await getTemplate(session!.templateId)) ?? null);
+    } catch (err) {
+      setActionError(`Couldn't update the template: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Clear "today only" from the group holding this exercise. */
+  function withoutAdHoc(next: SessionData, pos: GroupPos): SessionData {
+    return {
+      ...next,
+      sections: next.sections.map((sec, si) =>
+        si !== pos.si
+          ? sec
+          : {
+              ...sec,
+              groups: sec.groups.map((g, gi) =>
+                gi !== pos.gi ? g : { ...g, members: g.members.map(({ addedAdHoc: _a, ...m }) => m) },
+              ),
+            },
+      ),
+    };
+  }
+
+  /** After a superset or section change: carry it into the template per the
+   *  switch (or the add form's answer, in Ask me mode), so next week starts
+   *  with the same grouping. */
+  async function regrouped(next: SessionData, exerciseId: string, answer?: boolean) {
+    persist(next);
+    setPendingRegroup(null);
+    const keep = answer ?? (changesTo === 'template' ? true : changesTo === 'ask' ? null : false);
+    if (keep === null) {
+      setPendingRegroup(exerciseId);
+      return;
+    }
+    if (keep) await keepRegroup(next, exerciseId);
+  }
+
+  async function keepRegroup(next: SessionData, exerciseId: string) {
+    const pos = findGroupOf(next, exerciseId);
+    if (!pos) return;
+    const section = next.sections[pos.si];
+    const group = section.groups[pos.gi];
+    await templateWrite(() =>
+      regroupTemplate(next.templateId, section.kind, group.members.map(memberToGroupMember)),
+    );
+    persist(withoutAdHoc(next, pos));
+  }
+
+  /** Blank workout: add everything in the typed list, pre-filled from history. */
+  async function addPlan() {
+    const text = planDraft.trim();
+    if (!text) return;
+    setActionError(null);
+    try {
+      const { members, created } = await membersFromList(text);
+      setExercises(await exerciseMap());
+      const already = new Set(session!.sections.flatMap((sec) => sec.groups.flatMap((g) => g.members.map((m) => m.exerciseId))));
+      const fresh = members.filter((m) => !already.has(m.exerciseId));
+      const sections = [...session!.sections];
+      let si = sections.findIndex((sec) => sec.kind === 'primary');
+      if (si === -1) {
+        si = sections.findIndex((sec) => SECTION_ORDER.indexOf(sec.kind) > SECTION_ORDER.indexOf('primary'));
+        if (si === -1) si = sections.length;
+        sections.splice(si, 0, { kind: 'primary', logging: 'tracked', groups: [] });
+      }
+      sections[si] = { ...sections[si], groups: [...sections[si].groups, ...fresh.map((m) => ({ members: [m] }))] };
+      persist({ ...session!, sections });
+      setPlanDraft('');
+      setPlanNote(
+        `Added ${fresh.length} exercise${fresh.length === 1 ? '' : 's'}` +
+          (created.length ? ` · new: ${created.join(', ')}` : ''),
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function saveAsTemplate() {
+    const name = newTemplateName.trim();
+    if (!name) return;
+    setActionError(null);
+    try {
+      await updateSession(session!);
+      const created = await saveSessionAsTemplate(session!.id, name);
+      setTemplate(created);
+      const fresh = await getActiveSession();
+      if (fresh) setSession(fresh);
+      setSavingAs(false);
+      setNewTemplateName('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   /** Reorder groups within one section. Session-only: the template keeps its
@@ -806,7 +969,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
   }
 
   async function handleAdd(result: AddExerciseResult) {
-    const { exercise, member } = await newAdHocMember(result);
+    const { member } = await newAdHocMember(result);
 
     const sections = [...session!.sections];
     let si = sections.findIndex((s) => s.kind === result.sectionKind);
@@ -823,15 +986,16 @@ export default function Session({ onExit }: { onExit: () => void }) {
       if (si === -1) si = sections.length;
       sections.splice(si, 0, newSection);
     }
-    sections[si] = { ...sections[si], groups: [...sections[si].groups, { members: [member] }] };
-
-    persist({ ...session!, sections });
     setAdding(false);
-    setPromote({
-      path: { si, gi: sections[si].groups.length - 1, mi: 0 },
-      sectionKind: result.sectionKind,
-      exerciseName: exercise.name,
-    });
+    if (result.toTemplate ?? changesTo === 'template') {
+      const { addedAdHoc: _a, ...kept } = member;
+      sections[si] = { ...sections[si], groups: [...sections[si].groups, { members: [kept] }] };
+      persist({ ...session!, sections });
+      await templateWrite(() => addExerciseToTemplate(session!.templateId, result.sectionKind, memberToGroupMember(kept)));
+    } else {
+      sections[si] = { ...sections[si], groups: [...sections[si].groups, { members: [member] }] };
+      persist({ ...session!, sections });
+    }
   }
 
   /** Is this exercise part of the template, in the section it sits in today?
@@ -849,6 +1013,16 @@ export default function Session({ onExit }: { onExit: () => void }) {
 
   async function handleWeekType(next: WeekType) {
     setSession(await setSessionWeekType(session!.id, next));
+  }
+
+  /** Remove per the switch. Only asks when logged sets would be thrown away
+   *  (not undoable), or in Ask me mode, or "Template too" can't apply. */
+  function requestRemove(path: Path) {
+    if (changesTo === 'ask' || loggedSetCount(session!, path) > 0) {
+      setRemoving(path);
+      return;
+    }
+    void handleRemove(path, changesTo === 'template' && isInTemplate(path));
   }
 
   async function handleRemove(path: Path, alsoTemplate: boolean) {
@@ -869,75 +1043,26 @@ export default function Session({ onExit }: { onExit: () => void }) {
   function handleJoin(into: GroupPos) {
     if (!joining) return;
     const anchor = session!.sections[into.si].groups[into.gi].members[0];
-    persist(joinGroups(session!, joining, into));
     setJoining(null);
-    setRegroupPrompt({ exerciseId: anchor.exerciseId, message: 'Superset made for today.' });
+    void regrouped(joinGroups(session!, joining, into), anchor.exerciseId);
   }
 
   function handleUnpair(path: Path, exercise: Exercise) {
-    persist(splitMember(session!, path));
-    setRegroupPrompt({
-      exerciseId: exercise.id,
-      message: `${exercise.name} taken out of the superset for today.`,
-    });
+    void regrouped(splitMember(session!, path), exercise.id);
   }
 
   /** Add an exercise straight into a superset (or pair one with straight sets). */
   async function handleAddToGroup(pos: GroupPos, result: AddExerciseResult) {
     const { exercise, member } = await newAdHocMember(result);
-    persist(addMemberToSessionGroup(session!, pos, member));
     setAddingToGroup(null);
-    setRegroupPrompt({
-      exerciseId: exercise.id,
-      message: `${exercise.name} added to the superset for today.`,
-    });
-  }
-
-  /** Make the template group these exercises the way today's session does, so
-   *  next week starts with the same superset. Exercises new to the template are
-   *  added to it, so they stop being "today only". */
-  async function keepGroupingInTemplate(prompt: RegroupPrompt) {
-    setRegroupPrompt(null);
-    const pos = findGroupOf(session!, prompt.exerciseId);
-    if (!pos) return;
-    const section = session!.sections[pos.si];
-    const group = section.groups[pos.gi];
-    await regroupTemplate(session!.templateId, section.kind, group.members.map(memberToGroupMember));
-    setTemplate((await getTemplate(session!.templateId)) ?? null);
-    persist({
-      ...session!,
-      sections: session!.sections.map((sec, si) =>
-        si !== pos.si
-          ? sec
-          : {
-              ...sec,
-              groups: sec.groups.map((g, gi) =>
-                gi !== pos.gi
-                  ? g
-                  : { ...g, members: g.members.map((m) => ({ ...m, addedAdHoc: undefined })) },
-              ),
-            },
-      ),
-    });
-  }
-
-  async function handlePromote(templateId: string) {
-    const { path, sectionKind } = promote!;
-    const member = session!.sections[path.si].groups[path.gi].members[path.mi];
-    await addExerciseToTemplate(templateId, sectionKind, memberToGroupMember(member));
-    // Promoting into THIS session's template makes the exercise part of the
-    // programme, so it must copy forward: clear the ad-hoc flag. Promoting
-    // into a different template leaves this instance session-only.
-    if (templateId === session!.templateId) {
-      persist(updateMember(session!, path, (m) => ({ ...m, addedAdHoc: undefined })));
-    }
-    setPromote(null);
-    setOtherTemplates(null);
+    await regrouped(addMemberToSessionGroup(session!, pos, member), exercise.id, result.toTemplate);
   }
 
   // Recomputed each render so a starting-fatigue change can bring it up.
   const deload =
-    (session.weekType ?? 'build') !== 'deload' && !session.deloadPromptDismissed
+    // A blank workout's "history" is every other blank workout, whatever was
+    // in them, so it has nothing to say about a deload.
+    !isBlank && (session.weekType ?? 'build') !== 'deload' && !session.deloadPromptDismissed
       ? deloadAdvice(
           session,
           templateHistory,
@@ -1001,6 +1126,68 @@ export default function Session({ onExit }: { onExit: () => void }) {
         value={session.weekType ?? 'build'}
         onChange={(next) => void handleWeekType(next)}
       />
+      {isBlank ? (
+        // A blank workout has no template for changes to go to, so the switch
+        // would do nothing here; say so rather than leave it missing.
+        <p className="mb-4 rounded-lg bg-slate-900 px-3 py-2 text-xs text-slate-400">
+          Changes: <span className="text-slate-200">today only</span> — a blank workout has no template.
+          To keep it, use <span className="text-slate-200">⧉ Save as new template</span> at the bottom.
+        </p>
+      ) : (
+        <ChangesToToggle value={changesTo} onChange={(next) => persist({ ...session, changesTo: next })} />
+      )}
+
+      {pendingRegroup && (
+        <div className="sticky top-0 z-20 -mx-4 mb-3 flex flex-wrap items-center justify-between gap-2 bg-sky-800 px-4 py-2 text-sm">
+          <span>Keep this change in the template?</span>
+          <span className="flex gap-3">
+            <button onClick={() => setPendingRegroup(null)} className="font-semibold text-sky-200">
+              Today only
+            </button>
+            <button
+              onClick={() => {
+                const id = pendingRegroup;
+                setPendingRegroup(null);
+                void keepRegroup(session, id);
+              }}
+              className="font-semibold underline"
+            >
+              Template too
+            </button>
+          </span>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+          {actionError}
+        </div>
+      )}
+
+      {isBlank && (
+        <div className="mb-4 rounded-xl bg-slate-900 p-4">
+          <div className="mb-1 text-sm font-semibold">What's the plan?</div>
+          <p className="mb-2 text-xs text-slate-500">
+            List the exercises you have in mind. Each is filled in from the last time you did it.
+          </p>
+          <textarea
+            value={planDraft}
+            onChange={(e) => setPlanDraft(e.target.value)}
+            rows={3}
+            placeholder="e.g. belt squat, chest press machine, tricep kickback machine"
+            aria-label="Exercises to add"
+            className="w-full rounded-lg bg-slate-800 px-3 py-2 text-base placeholder:text-sm placeholder:text-slate-500"
+          />
+          <button
+            onClick={() => void addPlan()}
+            disabled={!planDraft.trim()}
+            className="mt-2 w-full rounded-lg bg-sky-600 py-2.5 text-sm font-semibold disabled:opacity-40 active:bg-sky-500"
+          >
+            Add these
+          </button>
+          {planNote && <p className="mt-2 text-xs text-emerald-300">{planNote}</p>}
+        </div>
+      )}
 
       {deload?.suggest && (
         <div className="mb-4 rounded-xl border border-amber-500/40 bg-slate-900 p-3">
@@ -1194,7 +1381,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
                           exercise={exercise}
                           member={member}
                           onToggle={() => persist(updateMember(session, path, toggleLooseMemberDone))}
-                          onRemove={() => setRemoving(path)}
+                          onRemove={() => requestRemove(path)}
                           onUnpair={
                             group.members.length > 1 ? () => handleUnpair(path, exercise) : undefined
                           }
@@ -1222,7 +1409,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
                             skipped today · undo
                           </button>
                           <button
-                            onClick={() => setRemoving(path)}
+                            onClick={() => requestRemove(path)}
                             aria-label={`Remove ${exercise.name}`}
                             className="text-xs text-slate-500"
                           >
@@ -1264,13 +1451,13 @@ export default function Session({ onExit }: { onExit: () => void }) {
                                 <span className="ml-1.5 align-middle text-xs text-slate-500">✎</span>
                               </button>
                             )}
-                            {member.addedAdHoc && (
+                            {member.addedAdHoc && !isBlank && (
                               <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-300 align-middle">
                                 today only
                               </span>
                             )}
                           </div>
-                          {(exercise.unilateral || exercise.stickyModifier || member.variationNote) && (
+                          {(exercise.unilateral || exercise.stickyModifier || member.variationNote || member.tempo) && (
                             <div className="text-xs text-slate-500">
                               {[
                                 exercise.unilateral ? 'single-side' : null,
@@ -1279,6 +1466,12 @@ export default function Session({ onExit }: { onExit: () => void }) {
                               ]
                                 .filter(Boolean)
                                 .join(' · ')}
+                              {member.tempo && (
+                                <span className="text-sky-300/90">
+                                  {exercise.unilateral || exercise.stickyModifier || member.variationNote ? ' · ' : ''}
+                                  {describeTempo(member.tempo)}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1298,12 +1491,27 @@ export default function Session({ onExit }: { onExit: () => void }) {
                             unilateral={exercise.unilateral}
                             onConfirm={(actuals, load) =>
                               persist(
-                                updateSet(session, { ...path, seti }, (s) => ({
-                                  ...s,
-                                  actualReps: actuals.reps,
-                                  actualSeconds: actuals.seconds,
-                                  load,
-                                  done: true,
+                                updateMember(session, path, (m) => ({
+                                  ...m,
+                                  sets: m.sets.map((x, i) =>
+                                    i === seti
+                                      ? {
+                                          ...x,
+                                          actualReps: actuals.reps,
+                                          actualSeconds: actuals.seconds,
+                                          load,
+                                          done: true,
+                                        }
+                                      : // Weight just added to bodyweight: the
+                                        // sets still at BW + 0 take it too.
+                                        i > seti &&
+                                          !x.done &&
+                                          load.type === 'bw_plus_kg' &&
+                                          x.load.type === 'bw_plus_kg' &&
+                                          x.load.kg === 0
+                                        ? { ...x, load }
+                                        : x,
+                                  ),
                                 })),
                               )
                             }
@@ -1316,6 +1524,26 @@ export default function Session({ onExit }: { onExit: () => void }) {
                                   const { warmup, ...rest } = s;
                                   return warmup ? rest : { ...rest, warmup: true };
                                 }),
+                              )
+                            }
+                            onToggleDrop={() =>
+                              persist(
+                                updateSet(session, { ...path, seti }, (s) => {
+                                  const { drop, ...rest } = s;
+                                  return drop ? rest : { ...rest, drop: true };
+                                }),
+                              )
+                            }
+                            onAddWeight={() =>
+                              persist(
+                                updateMember(session, path, (m) => ({
+                                  ...m,
+                                  sets: m.sets.map((x, i) =>
+                                    i >= seti && !x.done && x.load.type === 'bw'
+                                      ? { ...x, load: { type: 'bw_plus_kg' as const, kg: 0 } }
+                                      : x,
+                                  ),
+                                })),
                               )
                             }
                           />
@@ -1365,6 +1593,31 @@ export default function Session({ onExit }: { onExit: () => void }) {
                               ⇣ unpair
                             </button>
                           )}
+                          {(section.kind === 'primary' || section.kind === 'secondary') && (
+                            <button
+                              onClick={() =>
+                                void regrouped(
+                                  moveMemberToSection(
+                                    session,
+                                    path,
+                                    section.kind === 'primary' ? 'secondary' : 'primary',
+                                  ),
+                                  exercise.id,
+                                )
+                              }
+                              aria-label={`Move ${exercise.name} to ${section.kind === 'primary' ? 'Secondary' : 'Primary'}`}
+                              className="whitespace-nowrap text-sky-400"
+                            >
+                              ⇄ to {section.kind === 'primary' ? 'Secondary' : 'Primary'}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setTempoFor(samePath(tempoFor, path) ? null : path)}
+                            aria-label={`Tempo for ${exercise.name}`}
+                            className="whitespace-nowrap text-sky-400"
+                          >
+                            ⏱ tempo
+                          </button>
                           <button
                             onClick={() =>
                               persist(updateMember(session, path, (m) => ({ ...m, skipped: true })))
@@ -1374,7 +1627,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
                             skip today
                           </button>
                           <button
-                            onClick={() => setRemoving(path)}
+                            onClick={() => requestRemove(path)}
                             aria-label={`Remove ${exercise.name}`}
                             className="whitespace-nowrap text-rose-400/80"
                           >
@@ -1382,6 +1635,20 @@ export default function Session({ onExit }: { onExit: () => void }) {
                           </button>
                         </div>
                       </div>
+                      {samePath(tempoFor, path) && (
+                        <TempoPicker
+                          value={member.tempo}
+                          onChange={(tempo) =>
+                            persist(
+                              updateMember(session, path, (m) => {
+                                const { tempo: _old, ...rest } = m;
+                                return tempo ? { ...rest, tempo } : rest;
+                              }),
+                            )
+                          }
+                          onClose={() => setTempoFor(null)}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -1392,12 +1659,6 @@ export default function Session({ onExit }: { onExit: () => void }) {
                       joining={joining}
                       adding={addingToGroup?.si === si && addingToGroup.gi === gi}
                       sectionKind={section.kind}
-                      prompt={
-                        regroupPrompt &&
-                        samePos(findGroupOf(session, regroupPrompt.exerciseId), { si, gi })
-                          ? regroupPrompt
-                          : null
-                      }
                       onStartJoin={() => {
                         setJoining({ si, gi });
                         setAddingToGroup(null);
@@ -1410,8 +1671,7 @@ export default function Session({ onExit }: { onExit: () => void }) {
                       }}
                       onCancelAdd={() => setAddingToGroup(null)}
                       onAdd={(result) => void handleAddToGroup({ si, gi }, result)}
-                      onKeepInTemplate={(p) => void keepGroupingInTemplate(p)}
-                      onJustToday={() => setRegroupPrompt(null)}
+                      askTemplate={changesTo === 'ask'}
                     />
                   </SortableSessionGroup>
                 ))}
@@ -1423,59 +1683,55 @@ export default function Session({ onExit }: { onExit: () => void }) {
 
       <div className="mt-6">
         {adding ? (
-          <AddExercise onCancel={() => setAdding(false)} onAdd={handleAdd} />
-        ) : promote ? (
-          <div className="rounded-xl bg-slate-900 p-4">
-            <div className="mb-3 text-sm">
-              Added <span className="font-semibold">{promote.exerciseName}</span> — keep it?
-            </div>
-            {otherTemplates ? (
-              <div className="flex flex-col gap-2">
-                {otherTemplates.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => handlePromote(t.id)}
-                    className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                  >
-                    Add to {t.name}
-                  </button>
-                ))}
-                <button onClick={() => setOtherTemplates(null)} className="text-xs text-slate-400">
-                  back
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() => setPromote(null)}
-                  className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                >
-                  Just this session
-                </button>
-                <button
-                  onClick={() => handlePromote(session.templateId)}
-                  className="rounded-lg bg-sky-600 py-2 text-sm font-medium active:bg-sky-500"
-                >
-                  Add to {template?.name ?? 'this workout'}
-                </button>
-                <button
-                  onClick={async () => {
-                    const all = await listTemplates();
-                    setOtherTemplates(all.filter((t) => t.id !== session.templateId));
-                  }}
-                  className="rounded-lg bg-slate-800 py-2 text-sm font-medium active:bg-slate-700"
-                >
-                  Add to another template…
-                </button>
-              </div>
-            )}
-          </div>
+          <AddExercise onCancel={() => setAdding(false)} onAdd={handleAdd} askTemplate={changesTo === 'ask'} />
         ) : (
           <button
             onClick={() => setAdding(true)}
             className="w-full rounded-xl border border-dashed border-slate-700 py-3 text-sm font-medium text-slate-400 active:bg-slate-900"
           >
             ＋ Add exercise
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3">
+        {savingAs ? (
+          <div className="rounded-xl bg-slate-900 p-4">
+            <div className="mb-2 text-sm font-semibold">Save as a new template</div>
+            <p className="mb-2 text-xs text-slate-500">
+              Today's exercises become a new workout on Home{isBlank ? '' : `; ${template?.name ?? 'the original'} stays as it is`}.
+            </p>
+            <input
+              autoFocus
+              value={newTemplateName}
+              onChange={(e) => setNewTemplateName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void saveAsTemplate()}
+              placeholder="Name, e.g. Upper Body 3"
+              aria-label="New template name"
+              className="mb-2 w-full rounded-lg bg-slate-800 px-3 py-2 text-base placeholder:text-slate-500"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => setSavingAs(false)}
+                className="flex-1 rounded-lg bg-slate-800 py-2 text-sm font-semibold active:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void saveAsTemplate()}
+                disabled={!newTemplateName.trim()}
+                className="flex-1 rounded-lg bg-sky-600 py-2 text-sm font-bold disabled:opacity-40 active:bg-sky-500"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => setSavingAs(true)}
+            className="w-full rounded-xl border border-dashed border-slate-700 py-3 text-sm font-medium text-slate-400 active:bg-slate-900"
+          >
+            ⧉ Save as new template
           </button>
         )}
       </div>

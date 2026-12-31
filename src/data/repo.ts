@@ -9,8 +9,10 @@ import { monotonicFactory } from 'ulid';
 const ulid = monotonicFactory();
 import { db } from './db';
 import { seedExercises, seedTemplates } from './seed';
-import { regroupInTemplate } from '../lib/templateEdits';
+import { regroupInTemplate, sessionToSections } from '../lib/templateEdits';
+import { lastPerformance, matchExercise, memberFromHistory, splitExerciseList } from '../lib/freestyle';
 import { isByFeel } from '../lib/logging';
+import type { ParsedSet, ParsedWorkout } from '../lib/textLog';
 import {
   CURRENT_USER,
   type BackupFile,
@@ -379,6 +381,7 @@ function buildLoggedSetFromPlanned(planned: PlannedSet): LoggedSet {
     ...(planned.side ? { side: planned.side } : {}),
     ...(planned.mainWork ? { mainWork: true } : {}),
     ...(planned.warmup ? { warmup: true } : {}),
+    ...(planned.drop ? { drop: true } : {}),
     done: false,
   };
 }
@@ -559,6 +562,9 @@ function overlayPriorNumbers(
           intensity: priorMember.intensity,
           restAfterSec: priorMember.restAfterSec,
           ...(priorMember.variationNote ? { variationNote: priorMember.variationNote } : {}),
+          // Tempo carries until it is set back to normal — a slower tempo is
+          // usually a block of weeks, not one workout.
+          ...(priorMember.tempo ? { tempo: priorMember.tempo } : {}),
           sets: cutSets(padSets(member.sets, setCount).map((set) => {
             const side = set.side ?? '-';
             const nth = seen.get(side) ?? 0;
@@ -577,6 +583,7 @@ function overlayPriorNumbers(
               // The (w) flag is toggled mid-workout and is about how the set
               // was used, not what was prescribed — so it carries too.
               ...(priorSet.warmup ? { warmup: true } : {}),
+              ...(priorSet.drop ? { drop: true } : {}),
             };
           }), setCount),
         };
@@ -947,6 +954,200 @@ export async function logActivitySession(input: {
   };
   await db.sessions.add(session);
   return session;
+}
+
+const QUICK_LOG_TEMPLATE = 'Quick log';
+
+/** The template behind text-logged workouts that name no workout of their
+ *  own. Hidden from Home: it exists so the session has a templateId, not as
+ *  something to start. */
+async function quickLogTemplate(): Promise<Template> {
+  const existing = (await db.templates.toArray()).find((t) => t.hidden && t.name === QUICK_LOG_TEMPLATE);
+  if (existing) return existing;
+  const template: Template = {
+    id: ulid(),
+    userId: CURRENT_USER,
+    name: QUICK_LOG_TEMPLATE,
+    kind: 'gym',
+    hidden: true,
+    sections: [],
+    updatedAt: Date.now(),
+  };
+  await db.templates.add(template);
+  return template;
+}
+
+function loggedSetFromParsed(s: ParsedSet): LoggedSet {
+  const target: LoggedSet['target'] =
+    s.seconds !== null ? { type: 'duration', seconds: s.seconds } : s.reps !== null ? { type: 'reps', reps: s.reps } : { type: 'loose' };
+  const load: Load = s.bodyweight
+    ? s.kg
+      ? { type: 'bw_plus_kg', kg: s.kg }
+      : { type: 'bw' }
+    : s.kg !== null
+      ? { type: 'kg', kg: s.kg }
+      : { type: 'as_needed' };
+  return {
+    target,
+    load,
+    ...(s.side ? { side: s.side } : {}),
+    ...(s.reps !== null ? { actualReps: s.reps } : {}),
+    ...(s.seconds !== null ? { actualSeconds: s.seconds } : {}),
+    mainWork: true,
+    done: true,
+  };
+}
+
+/**
+ * Save a workout read from free text (lib/textLog.ts) as a completed session.
+ * Movements the app does not know yet are created first. The session sits
+ * under the template the text named, or the hidden "Quick log" one, so it
+ * shows in history and progress like any other workout without changing what
+ * that template prescribes.
+ */
+export async function logTextWorkout(parsed: ParsedWorkout): Promise<Session> {
+  if (parsed.exercises.length === 0) throw new Error('No exercises to log.');
+
+  const known = await exerciseMap();
+  const members: SessionExercise[] = [];
+  for (const p of parsed.exercises) {
+    let exercise = p.exerciseId ? known.get(p.exerciseId) : undefined;
+    if (!exercise) {
+      // The model may return a known name with a null id; match before creating.
+      exercise = [...known.values()].find((e) => e.name.toLowerCase() === p.name.toLowerCase());
+    }
+    if (!exercise) {
+      exercise = await createExercise({
+        name: p.name,
+        category: p.isCardio ? 'cardio' : 'strength',
+        unilateral: p.sets.some((s) => s.side !== null),
+      });
+      known.set(exercise.id, exercise);
+    }
+    members.push({
+      exerciseId: exercise.id,
+      intensity: parsed.overallEffort ?? exercise.defaultIntensity ?? DEFAULT_INTENSITY,
+      restAfterSec: 0,
+      ...(p.note ? { variationNote: p.note } : {}),
+      sets: p.sets.map(loggedSetFromParsed),
+    });
+  }
+
+  const named = parsed.templateId ? await db.templates.get(parsed.templateId) : undefined;
+  const template = named ?? (await quickLogTemplate());
+  const date = parsed.date ?? todayLocalDate();
+  const at = new Date(`${date}T12:00:00`).getTime();
+
+  const session: Session = {
+    id: ulid(),
+    userId: CURRENT_USER,
+    templateId: template.id,
+    date,
+    startedAt: at,
+    finishedAt: at + (parsed.durationMin ?? 0) * 60_000,
+    ...(parsed.durationMin ? { durationMin: parsed.durationMin } : {}),
+    ...(parsed.overallEffort ? { overallEffort: parsed.overallEffort } : {}),
+    ...(parsed.notes ? { notes: parsed.notes } : {}),
+    status: 'done',
+    sections: [{ kind: 'primary', logging: 'tracked', groups: members.map((m) => ({ members: [m] })) }],
+    updatedAt: Date.now(),
+  };
+  await db.sessions.add(session);
+  return session;
+}
+
+export const BLANK_TEMPLATE = 'New workout';
+
+/** The hidden template behind workouts started blank and built as you go.
+ *  It stays empty — exercises added to a blank workout are today-only — so
+ *  every blank workout starts blank. "Save as new template" is how one becomes
+ *  a real, repeatable workout. */
+async function blankTemplate(): Promise<Template> {
+  const existing = (await db.templates.toArray()).find((t) => t.hidden && t.name === BLANK_TEMPLATE);
+  if (existing) return existing;
+  const template: Template = {
+    id: ulid(),
+    userId: CURRENT_USER,
+    name: BLANK_TEMPLATE,
+    kind: 'gym',
+    hidden: true,
+    sections: [],
+    updatedAt: Date.now(),
+  };
+  await db.templates.add(template);
+  return template;
+}
+
+export async function startBlankSession(): Promise<Session> {
+  return startSession((await blankTemplate()).id);
+}
+
+/** Today-only entries for a typed list of exercises ("belt squat, chest
+ *  press machine"), each matched to a saved exercise — or created — and
+ *  pre-filled from the last time it was done (lib/freestyle.ts). */
+export async function membersFromList(
+  text: string,
+): Promise<{ members: SessionExercise[]; created: string[] }> {
+  const names = splitExerciseList(text);
+  const library = await listExercises();
+  const history = await listDoneSessions();
+  const templates = (await listTemplates()).filter((t) => !t.hidden);
+  const members: SessionExercise[] = [];
+  const created: string[] = [];
+  for (const name of names) {
+    let exercise = matchExercise(name, library);
+    if (!exercise) {
+      exercise = await createExercise({
+        name: name.charAt(0).toUpperCase() + name.slice(1),
+        category: 'strength',
+        unilateral: false,
+      });
+      library.push(exercise);
+      created.push(exercise.name);
+    }
+    if (members.some((m) => m.exerciseId === exercise.id)) continue;
+    const prior = lastPerformance(history, exercise.id);
+    const prescribed = prior ? undefined : templates.flatMap((t) => t.sections).flatMap((sec) => sec.groups).flatMap((g) => g.members).find((m) => m.exerciseId === exercise.id);
+    // Never logged, but a template prescribes it: start from that instead
+    // of a generic 3 × 10.
+    members.push(
+      prescribed
+        ? { ...buildSessionExerciseFromMember(prescribed, new Map([[exercise.id, exercise]])), addedAdHoc: true }
+        : memberFromHistory(exercise, prior),
+    );
+  }
+  return { members, created };
+}
+
+/** Save today's workout as a new template, and move the workout onto it.
+ *
+ *  For a blank workout this is how it becomes repeatable; for a reworked old
+ *  one it splits the new shape off instead of overwriting the original. The
+ *  session moves to the new template so next time copies forward from it. */
+export async function saveSessionAsTemplate(sessionId: string, name: string): Promise<Template> {
+  const session = await db.sessions.get(sessionId);
+  if (!session) throw new Error(`Session not found: ${sessionId}`);
+  const sections = sessionToSections(session);
+  if (!sections.some((s) => s.groups.length > 0)) throw new Error('Add an exercise first.');
+  const template: Template = {
+    id: ulid(),
+    userId: CURRENT_USER,
+    name: name.trim(),
+    kind: 'gym',
+    sections,
+    updatedAt: Date.now(),
+  };
+  await db.templates.add(template);
+  await db.sessions.put({
+    ...session,
+    templateId: template.id,
+    sections: session.sections.map((sec) => ({
+      ...sec,
+      groups: sec.groups.map((g) => ({ members: g.members.map(({ addedAdHoc: _a, ...m }) => m) })),
+    })),
+    updatedAt: Date.now(),
+  });
+  return template;
 }
 
 /** Move a session to a different date (F10) — for a workout logged late, or

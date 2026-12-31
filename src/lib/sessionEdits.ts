@@ -5,7 +5,7 @@
 // index-based removal wrong mid-workout means deleting the wrong movement's
 // logged sets, which is unrecoverable.
 
-import type { GroupMember, LoggedSet, Session, SessionExercise } from '../data/types';
+import type { GroupMember, LoggedSet, SectionKind, Session, SessionExercise } from '../data/types';
 import { isByFeel } from './logging';
 
 export interface SessionPath {
@@ -164,6 +164,7 @@ export function withExtraSet(member: SessionExercise): SessionExercise {
         load: last.load,
         ...(last.mainWork ? { mainWork: true } : {}),
         ...(last.warmup ? { warmup: true } : {}),
+        ...(last.drop ? { drop: true } : {}),
         done: false,
       }
     : { target: { type: 'reps', reps: 8 }, load: { type: 'bw' }, done: false };
@@ -228,6 +229,34 @@ export function memberToGroupMember(member: SessionExercise): GroupMember {
       ...(s.side ? { side: s.side } : {}),
       ...(s.mainWork ? { mainWork: true } : {}),
       ...(s.warmup ? { warmup: true } : {}),
+      ...(s.drop ? { drop: true } : {}),
     })),
+  };
+}
+
+const SECTION_ORDER: SectionKind[] = ['warmup', 'primary', 'secondary', 'cooldown'];
+
+/** Move one exercise to another section mid-workout (Primary ↔ Secondary),
+ *  logged sets and all. It leaves any superset it was in and lands at the end
+ *  of the target section on its own; the section is created if the workout
+ *  has none of that kind yet. */
+export function moveMemberToSection(session: Session, path: SessionPath, kind: SectionKind): Session {
+  const member = session.sections[path.si]?.groups[path.gi]?.members[path.mi];
+  if (!member) return session;
+  const without = removeMemberAt(session, path);
+  let sections = without.sections;
+  if (!sections.some((s) => s.kind === kind)) {
+    const at = sections.findIndex((s) => SECTION_ORDER.indexOf(s.kind) > SECTION_ORDER.indexOf(kind));
+    const fresh = {
+      kind,
+      logging: kind === 'primary' || kind === 'secondary' ? ('tracked' as const) : ('loose' as const),
+      groups: [],
+    };
+    sections = at === -1 ? [...sections, fresh] : [...sections.slice(0, at), fresh, ...sections.slice(at)];
+  }
+  const target = sections.findIndex((s) => s.kind === kind);
+  return {
+    ...without,
+    sections: sections.map((s, si) => (si === target ? { ...s, groups: [...s.groups, { members: [member] }] } : s)),
   };
 }

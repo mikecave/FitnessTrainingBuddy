@@ -20,6 +20,9 @@ import {
   listActivities,
   listDoneSessions,
   listTemplates,
+  membersFromList,
+  saveSessionAsTemplate,
+  startBlankSession,
   logActivitySession,
   setSessionDate,
   listSessionsForTemplate,
@@ -290,6 +293,18 @@ describe('copy-forward: template owns structure, last workout owns the numbers',
 
     const next = await startSession('tpl-upper-1');
     expect(pullUpsIn(next).sets[1].warmup).toBe(true);
+  });
+
+  it('carries the (d) drop-set flag and the tempo until it is set back to normal', async () => {
+    await firstWorkout((m) => {
+      m.sets[2].drop = true;
+      m.tempo = '3-0-1-0';
+    });
+
+    const next = await startSession('tpl-upper-1');
+    expect(pullUpsIn(next).sets[2].drop).toBe(true);
+    expect(pullUpsIn(next).sets[0].drop).toBeUndefined();
+    expect(pullUpsIn(next).tempo).toBe('3-0-1-0');
   });
 
   it('a change to the template prescription takes effect next workout', async () => {
@@ -1662,5 +1677,55 @@ describe('cancelling a workout', () => {
     });
     expect(await getActiveSession()).toBeUndefined();
     expect((await listDoneSessions()).map((s) => s.id)).not.toContain(session.id);
+  });
+});
+
+describe('blank workouts and save-as-template', () => {
+  it('starts empty under a hidden template, every time', async () => {
+    const a = await startBlankSession();
+    expect(a.sections.flatMap((s) => s.groups)).toHaveLength(0);
+    const tpl = await getTemplate(a.templateId);
+    expect(tpl?.hidden).toBe(true);
+    await finishSession(a.id, { overallEffort: 7, endingFatigue: 4 });
+    const b = await startBlankSession();
+    expect(b.templateId).toBe(a.templateId);
+    expect(b.sections.flatMap((s) => s.groups)).toHaveLength(0);
+    expect((await listTemplates()).filter((t) => t.hidden)).toHaveLength(1);
+  });
+
+  it('fills a typed list from history and creates what it does not know', async () => {
+    const first = await startSession('tpl-upper-1');
+    const pull = first.sections.flatMap((s) => s.groups).flatMap((g) => g.members).find((m) => m.exerciseId === 'ex-pull-ups')!;
+    pull.sets[0] = { ...pull.sets[0], load: { type: 'bw_plus_kg', kg: 15 }, actualReps: 5, done: true };
+    await updateSession(first);
+    await finishSession(first.id, { overallEffort: 8, endingFatigue: 5 });
+
+    const { members, created } = await membersFromList('pull ups, zercher carry');
+    expect(created).toEqual(['Zercher carry']);
+    expect(members[0].exerciseId).toBe('ex-pull-ups');
+    expect(members[0].sets[0]).toMatchObject({ load: { type: 'bw_plus_kg', kg: 15 }, target: { type: 'reps', reps: 5 } });
+    expect(members[1].addedAdHoc).toBe(true);
+  });
+
+  it('saves today as a new template and moves the workout onto it', async () => {
+    const s = await startSession('tpl-upper-1');
+    const skipped = s.sections.flatMap((sec) => sec.groups).flatMap((g) => g.members)[0];
+    skipped.skipped = true;
+    await updateSession(s);
+
+    const tpl = await saveSessionAsTemplate(s.id, ' Upper Body 3 ');
+    expect(tpl.name).toBe('Upper Body 3');
+    expect(tpl.hidden).toBeUndefined();
+    const ids = tpl.sections.flatMap((sec) => sec.groups).flatMap((g) => g.members).map((m) => m.exerciseId);
+    expect(ids).not.toContain(skipped.exerciseId);
+    expect((await getActiveSession())?.templateId).toBe(tpl.id);
+    // The original is untouched.
+    const original = (await getTemplate('tpl-upper-1'))!.sections.flatMap((sec) => sec.groups).flatMap((g) => g.members);
+    expect(original.map((m) => m.exerciseId)).toContain(skipped.exerciseId);
+  });
+
+  it('refuses to save an empty workout as a template', async () => {
+    const s = await startBlankSession();
+    await expect(saveSessionAsTemplate(s.id, 'Nothing')).rejects.toThrow('Add an exercise first.');
   });
 });

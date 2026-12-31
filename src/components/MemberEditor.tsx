@@ -245,6 +245,20 @@ export default function MemberEditor({
               W
             </button>
             <button
+              onClick={() =>
+                patchSet(i, (s) => {
+                  const { drop, ...rest } = s;
+                  return drop ? rest : { ...rest, drop: true };
+                })
+              }
+              aria-label={set.drop ? `Set ${i + 1} is a drop set (tap to unmark)` : `Mark set ${i + 1} as drop set`}
+              className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold uppercase ${
+                set.drop ? 'bg-rose-500/25 text-rose-300' : 'bg-slate-700 text-slate-500'
+              }`}
+            >
+              D
+            </button>
+            <button
               onClick={() => setSets(sets.filter((_, j) => j !== i))}
               disabled={sets.length === 1}
               aria-label={`Remove set ${i + 1}`}

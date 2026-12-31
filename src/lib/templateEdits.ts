@@ -7,7 +7,8 @@
 //
 // Pure, and kept out of repo.ts so it can be tested directly.
 
-import type { GroupMember, SectionKind, Template } from '../data/types';
+import type { GroupMember, Section, SectionKind, Session, Template } from '../data/types';
+import { memberToGroupMember } from './sessionEdits';
 
 const SECTION_ORDER: SectionKind[] = ['warmup', 'primary', 'secondary', 'cooldown'];
 
@@ -67,4 +68,20 @@ export function regroupInTemplate(
       return { ...section, groups: groups.map((m) => ({ members: m })) };
     }),
   };
+}
+
+/** Today's workout as a template's sections: what was done (or planned) today
+ *  becomes the prescription. Skipped exercises are left out, and so is any
+ *  section left with nothing in it unless it has a description of its own. */
+export function sessionToSections(session: Session): Section[] {
+  return session.sections
+    .map((section) => ({
+      kind: section.kind,
+      logging: section.logging,
+      ...(section.description ? { description: section.description } : {}),
+      groups: section.groups
+        .map((g) => ({ members: g.members.filter((m) => !m.skipped).map(memberToGroupMember) }))
+        .filter((g) => g.members.length > 0),
+    }))
+    .filter((s) => s.groups.length > 0 || s.description);
 }

@@ -5,6 +5,7 @@
 import type { Exercise, Feedback, LoggedSet, Session, SessionExercise } from '../data/types';
 import { isByFeel } from './logging';
 import { formatLoad, formatSets, formatTarget } from './format';
+import { describeTempo, TEMPO_LEGEND } from './tempo';
 
 const SECTION_TITLES: Record<string, string> = {
   warmup: 'Warm-up',
@@ -36,7 +37,7 @@ function repsCell(set: LoggedSet, unilateral: boolean): string {
   // With an explicit side the Side column already says which, so "/ side" would
   // double up. It stays for legacy rows, where one row did mean both sides.
   const side = unilateral && !set.side ? ' / side' : '';
-  const warmupMark = set.warmup ? ' (w)' : '';
+  const warmupMark = (set.warmup ? ' (w)' : '') + (set.drop ? ' (d)' : '');
   if (!set.done) return `—${warmupMark}`;
   if (set.actualSeconds !== undefined) {
     const secs =
@@ -100,6 +101,8 @@ function exerciseHeading(
     exercise.unilateral ? 'single-side' : null,
     exercise.stickyModifier ?? null,
     member.variationNote ?? null,
+    // The legend travels with the digits: a bare 3-0-1-0 is unreadable later.
+    member.tempo ? `${describeTempo(member.tempo)} (${TEMPO_LEGEND})` : null,
   ]
     .filter(Boolean)
     .join(', ');
